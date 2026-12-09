@@ -19,6 +19,7 @@ type ListenerUpdates struct {
 	tlsCredentials string
 	listenerType   string
 	port           int
+	settings       map[string]string
 }
 type CmdListenerUpdate struct {
 	listenerHandler *fs.ListenerHandler
@@ -93,6 +94,7 @@ func (cmd *CmdListenerUpdate) ValidateInput(args []string) error {
 			cmd.newSettings.tlsCredentials = listener.Spec.TlsCredentials
 			cmd.newSettings.listenerType = listener.Spec.Type
 			cmd.newSettings.routingKey = listener.Spec.RoutingKey
+			cmd.newSettings.settings = listener.Spec.Settings
 		}
 	}
 
@@ -168,6 +170,7 @@ func (cmd *CmdListenerUpdate) Run() error {
 			RoutingKey:     cmd.newSettings.routingKey,
 			TlsCredentials: cmd.newSettings.tlsCredentials,
 			Type:           cmd.newSettings.listenerType,
+			Settings:       cmd.newSettings.settings,
 		},
 	}
 

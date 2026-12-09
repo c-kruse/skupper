@@ -7,6 +7,40 @@ signed TLS credentials used by Links. This document describes the requirements
 for these TLS credentials, the default scheme used by the Skupper Kubernetes
 controller, and how other certificate infrastructure could be included.
 
+## TLS negotiation policy for system sites
+
+Apply a ConfigMap alongside the site resources with `skupper system apply`.
+Set `.spec.settings.tlsPolicy` on the Site to the ConfigMap name. A TLS-enabled
+Link, RouterAccess, Listener, Connector, or MultiKeyListener can name its own
+ConfigMap instead. The most specific policy replaces the whole Site policy.
+Omitted fields use router defaults.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: link-tls
+data:
+  policy.yaml: |
+    minVersion: "1.3"
+    maxVersion: "1.3"
+    groups: [X25519MLKEM768]
+    signatureAlgorithms: [mldsa65]
+    tls13CipherSuites: [TLS_AES_256_GCM_SHA384]
+```
+
+Use this example on a Link or RouterAccess with compatible ML-DSA credentials
+and a router with native TLS policy support. A Site policy also covers the
+router's local management listener, so its clients must support that policy.
+Each explicit version bound replaces the corresponding OpenSSL default.
+`cipherList` can set an OpenSSL cipher expression for TLS 1.2 and earlier.
+
+`TLSPolicyAccepted=True` in the rendered resource status identifies the
+ConfigMap and the hash of its `policy.yaml`. It records document validation,
+not whether the router loaded the profile or a handshake succeeded. If the
+ConfigMap is missing or the document is invalid, `skupper system apply`
+reports the error and leaves the last accepted configuration in place.
+
 ## TLS Credentials Requirements
 
 Skupper uses mutual TLS (mTLS) to establish Links between Sites. The Site that
@@ -347,4 +381,3 @@ kubectl exec -it deployments/skupper-router \
         -key "$PROFILE_DIR/tls.key" \
         -connect "$LINK_ENDPOINT_HOST:$PORT"  < /dev/null
 ```
-

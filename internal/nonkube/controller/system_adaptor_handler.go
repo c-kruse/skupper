@@ -24,6 +24,7 @@ type SystemAdaptorHandler struct {
 	systemAdaptor *SystemAdaptor
 	callback      ActivationCallback
 	bindings      *site.Bindings
+	tlsPolicies   api.TLSPolicies
 }
 
 func NewSystemAdaptorHandler(namespace string) *SystemAdaptorHandler {
@@ -98,6 +99,10 @@ func (s *SystemAdaptorHandler) buildBindings() (*site.Bindings, error) {
 	if err != nil || siteState == nil {
 		return nil, fmt.Errorf("cannot load current site state: %w", err)
 	}
+	s.tlsPolicies, err = siteState.ResolveTLSPolicies()
+	if err != nil {
+		return nil, err
+	}
 	profilePath := api.GetInternalOutputPath(s.namespace, api.CertificatesPath)
 	bindings := site.NewBindings(profilePath)
 	bindings.SetSiteId(siteState.SiteId)
@@ -147,10 +152,12 @@ func (s *SystemAdaptorHandler) processRouterConfig(stopCh <-chan struct{}) {
 			}
 
 			bindings := s.bindings
+			policies := s.tlsPolicies
 			s.lock.Unlock()
 
 			if bindings != nil {
 				bindings.Apply(desired)
+				policies.Apply(desired)
 			}
 
 			if err := s.systemAdaptor.syncWithRouter(desired); err != nil {
@@ -166,6 +173,12 @@ func (s *SystemAdaptorHandler) reconcileBindings() {
 		s.logger.Debug("Cannot load current site state for reconciliation", slog.Any("error", err))
 		return
 	}
+	policies, err := siteState.ResolveTLSPolicies()
+	if err != nil {
+		s.logger.Warn("Cannot reconcile TLS policy", slog.Any("error", err))
+		return
+	}
+	s.tlsPolicies = policies
 
 	seen := make(map[string]struct{}, len(siteState.Connectors))
 	for name, connector := range siteState.Connectors {

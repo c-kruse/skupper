@@ -19,6 +19,7 @@ type ConnectorUpdates struct {
 	connectorType  string
 	port           int
 	tlsCredentials string
+	settings       map[string]string
 }
 type CmdConnectorUpdate struct {
 	connectorHandler *fs.ConnectorHandler
@@ -93,6 +94,7 @@ func (cmd *CmdConnectorUpdate) ValidateInput(args []string) error {
 			cmd.newSettings.connectorType = connector.Spec.Type
 			cmd.newSettings.tlsCredentials = connector.Spec.TlsCredentials
 			cmd.newSettings.routingKey = connector.Spec.RoutingKey
+			cmd.newSettings.settings = connector.Spec.Settings
 		}
 	}
 
@@ -163,6 +165,7 @@ func (cmd *CmdConnectorUpdate) Run() error {
 			RoutingKey:     cmd.newSettings.routingKey,
 			TlsCredentials: cmd.newSettings.tlsCredentials,
 			Type:           cmd.newSettings.connectorType,
+			Settings:       cmd.newSettings.settings,
 		},
 	}
 

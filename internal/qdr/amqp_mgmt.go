@@ -87,6 +87,8 @@ type recordType interface {
 
 type Record map[string]interface{}
 
+func (r Record) toRecord() Record { return r }
+
 func (r Record) AsString(field string) string {
 	if value, ok := r[field].(string); ok {
 		return value
@@ -385,7 +387,7 @@ func (a *Agent) request(operation string, typename string, name string, attribut
 		return fmt.Errorf("Failed to receive response: %s", err)
 	}
 	response.Accept()
-	if status, ok := AsInt(response.ApplicationProperties["statusCode"]); !ok && !isOk(status) {
+	if status, ok := AsInt(response.ApplicationProperties["statusCode"]); !ok || !isOk(status) {
 		return fmt.Errorf("Query failed with: %s", response.ApplicationProperties["statusDescription"])
 	}
 	return nil
@@ -1196,6 +1198,15 @@ func asSslProfile(record Record) SslProfile {
 		CaCertFile:         record.AsString("caCertFile"),
 		Ordinal:            record.AsUint64("ordinal"),
 		OldestValidOrdinal: record.AsUint64("oldestValidOrdinal"),
+		TlsPolicy: TlsPolicy{
+			Groups:              record.AsString("groups"),
+			SignatureAlgorithms: record.AsString("signatureAlgorithms"),
+			Ciphers:             record.AsString("ciphers"),
+			TLS13CipherSuites:   record.AsString("tls13CipherSuites"),
+			Protocols:           record.AsString("protocols"),
+			MinProtocol:         record.AsString("minProtocol"),
+			MaxProtocol:         record.AsString("maxProtocol"),
+		},
 	}
 }
 
@@ -1412,12 +1423,29 @@ func (a *Agent) CreateSslProfile(profile SslProfile) error {
 	return nil
 }
 
-func (a *Agent) UpdateSslProfile(profile SslProfile) error {
-	if err := a.Update("io.skupper.router.sslProfile", profile.Name, profile); err != nil {
+func (a *Agent) UpdateSslProfile(current, desired SslProfile) error {
+	if err := a.Update("io.skupper.router.sslProfile", desired.Name, desired.updateRecord(current)); err != nil {
 		return fmt.Errorf("error updating SSL Profile: %s", err)
 	}
 
 	return nil
+}
+
+func (p SslProfile) updateRecord(current SslProfile) Record {
+	updated := p.toRecord()
+	previous := current.toRecord()
+	for _, name := range []string{"groups", "signatureAlgorithms", "ciphers", "tls13CipherSuites"} {
+		if previous[name] != nil && updated[name] == nil {
+			updated[name] = nil
+		}
+	}
+	// Clear the old protocol form in the same UPDATE as its replacement.
+	for _, name := range []string{"protocols", "minProtocol", "maxProtocol"} {
+		if previous[name] != nil && updated[name] == nil {
+			updated[name] = ""
+		}
+	}
+	return updated
 }
 
 func (a *Agent) ReloadSslProfile(name string) error {

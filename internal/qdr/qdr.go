@@ -162,8 +162,11 @@ func ConfigureSslProfile(name string, path string, clientAuth bool) SslProfile {
 }
 
 func (r *RouterConfig) AddSslProfile(s SslProfile) bool {
-	if original, ok := r.SslProfiles[s.Name]; ok && original == s {
-		return false
+	if original, ok := r.SslProfiles[s.Name]; ok {
+		s.Ordinal, s.OldestValidOrdinal = original.Ordinal, original.OldestValidOrdinal
+		if original == s {
+			return false
+		}
 	}
 	r.SslProfiles[s.Name] = s
 	return true
@@ -477,6 +480,17 @@ type SslProfile struct {
 	CaCertFile         string `json:"caCertFile,omitempty"`
 	Ordinal            uint64 `json:"ordinal,omitempty"`
 	OldestValidOrdinal uint64 `json:"oldestValidOrdinal,omitempty"`
+	TlsPolicy
+}
+
+type TlsPolicy struct {
+	Groups              string `json:"groups,omitempty"`
+	SignatureAlgorithms string `json:"signatureAlgorithms,omitempty"`
+	Ciphers             string `json:"ciphers,omitempty"`
+	TLS13CipherSuites   string `json:"tls13CipherSuites,omitempty"`
+	Protocols           string `json:"protocols,omitempty"`
+	MinProtocol         string `json:"minProtocol,omitempty"`
+	MaxProtocol         string `json:"maxProtocol,omitempty"`
 }
 
 func (p SslProfile) toRecord() Record {
@@ -498,6 +512,15 @@ func (p SslProfile) toRecord() Record {
 	}
 	if p.OldestValidOrdinal > 0 {
 		result["oldestValidOrdinal"] = p.OldestValidOrdinal
+	}
+	for name, value := range map[string]string{
+		"groups": p.Groups, "signatureAlgorithms": p.SignatureAlgorithms,
+		"ciphers": p.Ciphers, "tls13CipherSuites": p.TLS13CipherSuites, "protocols": p.Protocols,
+		"minProtocol": p.MinProtocol, "maxProtocol": p.MaxProtocol,
+	} {
+		if value != "" {
+			result[name] = value
+		}
 	}
 	return result
 }

@@ -6,6 +6,13 @@ import (
 )
 
 func SyncSslProfilesToRouter(agentPool *AgentPool, desired map[string]SslProfile) error {
+	if err := UpsertSslProfiles(agentPool, desired); err != nil {
+		return err
+	}
+	return RemoveStaleSslProfiles(agentPool, desired)
+}
+
+func UpsertSslProfiles(agentPool *AgentPool, desired map[string]SslProfile) error {
 
 	agent, err := agentPool.Get()
 	if err != nil {
@@ -24,12 +31,24 @@ func SyncSslProfilesToRouter(agentPool *AgentPool, desired map[string]SslProfile
 			if err := agent.CreateSslProfile(profile); err != nil {
 				return err
 			}
-		}
-		if current != profile {
-			if err := agent.UpdateSslProfile(profile); err != nil {
+		} else if current != profile {
+			if err := agent.UpdateSslProfile(current, profile); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func RemoveStaleSslProfiles(agentPool *AgentPool, desired map[string]SslProfile) error {
+	agent, err := agentPool.Get()
+	if err != nil {
+		return err
+	}
+	defer agentPool.Put(agent)
+	actual, err := agent.GetSslProfiles()
+	if err != nil {
+		return err
 	}
 	for _, profile := range actual {
 		if _, ok := desired[profile.Name]; !ok {

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"reflect"
 	"strconv"
 	"syscall"
 
@@ -60,12 +61,16 @@ type FileSystemConfigurationRenderer struct {
 	RouterConfig       qdr.RouterConfig
 	Platform           string
 	Bundle             bool
+	PreviousState      *api.SiteState
 	customOutputPath   string
 }
 
 // Render simply renders the given site state as configuration files.
 func (c *FileSystemConfigurationRenderer) Render(siteState *api.SiteState) error {
-	var err error
+	policies, err := siteState.ResolveTLSPolicies()
+	if err != nil {
+		return err
+	}
 	logger := NewLogger()
 	outputPath := c.GetOutputPath(siteState)
 	if c.SslProfileBasePath == "" {
@@ -97,7 +102,7 @@ func (c *FileSystemConfigurationRenderer) Render(siteState *api.SiteState) error
 		}
 	}
 	// Creating the router config
-	err = c.createRouterConfig(siteState)
+	err = c.createRouterConfig(siteState, policies)
 	if err != nil {
 		return fmt.Errorf("unable to create router config: %v", err)
 	}
@@ -315,8 +320,9 @@ func (c *FileSystemConfigurationRenderer) createTokens(siteState *api.SiteState)
 	return nil
 }
 
-func (c *FileSystemConfigurationRenderer) createRouterConfig(siteState *api.SiteState) error {
+func (c *FileSystemConfigurationRenderer) createRouterConfig(siteState *api.SiteState, policies api.TLSPolicies) error {
 	c.RouterConfig = siteState.ToRouterConfig(c.SslProfileBasePath, c.Platform)
+	policies.Apply(&c.RouterConfig)
 
 	// Saving router config
 	routerConfigJson, err := qdr.MarshalRouterConfig(c.RouterConfig)
@@ -409,6 +415,22 @@ func (c *FileSystemConfigurationRenderer) createTlsCertificates(siteState *api.S
 	}
 	// generate all other certificates now
 	for name, certificate := range siteState.Certificates {
+		var previous *v2alpha1.Certificate
+		if c.PreviousState != nil && siteState.Secrets[name] == nil && c.PreviousState.Secrets[name] == nil {
+			previous = c.PreviousState.Certificates[name]
+		}
+		if previous != nil && reflect.DeepEqual(previous.Spec, certificate.Spec) {
+			purpose := "server"
+			if certificate.Spec.Client {
+				purpose = "client"
+			}
+			if user, _ := c.loadUserCertAsSecret(siteState, purpose, name); user == nil {
+				if existing, err := c.loadCertAsSecret(siteState, purpose, name); err == nil &&
+					len(existing.Data["tls.crt"]) > 0 && len(existing.Data["tls.key"]) > 0 && len(existing.Data["ca.crt"]) > 0 {
+					continue
+				}
+			}
+		}
 		var purpose string
 		var secret *corev1.Secret
 		var caSecret *corev1.Secret

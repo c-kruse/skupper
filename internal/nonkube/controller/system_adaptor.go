@@ -35,7 +35,7 @@ func (s *SystemAdaptor) syncWithRouter(desired *qdr.RouterConfig) error {
 		s.logger.Error("SYSTEM_ADAPTOR: sync ssl profile credentials to disk failed", slog.Any("error", err), slog.Any("namespace", s.namespace))
 		return err
 	}
-	if err := qdr.SyncSslProfilesToRouter(s.agentPool, s.addSslPathToProfileCredentials(desired.SslProfiles)); err != nil {
+	if err := qdr.UpsertSslProfiles(s.agentPool, s.addSslPathToProfileCredentials(desired.SslProfiles)); err != nil {
 		s.logger.Error("SYSTEM_ADAPTOR: sync ssl profiles to router failed", slog.Any("error", err), slog.Any("namespace", s.namespace))
 		return err
 	}
@@ -56,7 +56,7 @@ func (s *SystemAdaptor) syncWithRouter(desired *qdr.RouterConfig) error {
 		s.logger.Error("SYSTEM_ADAPTOR: sync router config failed", slog.Any("error", err), slog.Any("namespace", s.namespace))
 		return err
 	}
-	return nil
+	return qdr.RemoveStaleSslProfiles(s.agentPool, desired.SslProfiles)
 }
 
 // it should check that the ssl profiles have their respective credentials on disk

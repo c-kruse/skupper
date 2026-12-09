@@ -433,11 +433,11 @@ func (s *SiteStateRenderer) Refresh(loadedSiteState *api.SiteState) error {
 	s.configRenderer = &common.FileSystemConfigurationRenderer{
 		SslProfileBasePath: "/etc/skupper-router",
 		Platform:           string(platform),
+		PreviousState:      currentSiteState,
 	}
 	err = s.configRenderer.Render(s.siteState)
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+		return err
 	}
 	// Serializing loaded and runtime site states
 	if err = s.configRenderer.MarshalSiteStates(loadedSiteState, s.siteState); err != nil {

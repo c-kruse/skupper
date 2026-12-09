@@ -151,6 +151,60 @@ func TestAddSslProfile(t *testing.T) {
 	assert.Equal(t, config.SslProfiles["third"].PrivateKeyFile, "")
 }
 
+func TestSslProfilePolicyRoundTripAndClear(t *testing.T) {
+	config := InitialConfig("router", "site", "test", true, 3)
+	profile := ConfigureSslProfile("profile", "/certs", true)
+	profile.Ordinal, profile.OldestValidOrdinal = 7, 4
+	profile.TlsPolicy = TlsPolicy{
+		Groups: "X25519MLKEM768:X25519", SignatureAlgorithms: "rsa_pss_rsae_sha256",
+		Ciphers: "ECDHE+AESGCM", MinProtocol: "TLSv1.2", MaxProtocol: "TLSv1.3",
+		TLS13CipherSuites: "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256",
+	}
+	config.AddSslProfile(profile)
+	raw, err := MarshalRouterConfig(config)
+	assert.NilError(t, err)
+	decoded, err := UnmarshalRouterConfig(raw)
+	assert.NilError(t, err)
+	assert.DeepEqual(t, decoded.SslProfiles[profile.Name], profile)
+
+	record := profile.toRecord()
+	assert.Equal(t, record["signatureAlgorithms"], "rsa_pss_rsae_sha256")
+	assert.Equal(t, record["ciphers"], "ECDHE+AESGCM")
+	assert.Equal(t, record["tls13CipherSuites"], "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256")
+	assert.DeepEqual(t, asSslProfile(record), profile)
+	legacyOnly := profile
+	legacyOnly.TLS13CipherSuites = ""
+	update := legacyOnly.updateRecord(profile)
+	value, present := update["tls13CipherSuites"]
+	assert.Assert(t, present && value == nil)
+	assert.Equal(t, update["ciphers"], "ECDHE+AESGCM")
+	empty := ConfigureSslProfile(profile.Name, "/certs", true)
+	config.AddSslProfile(empty)
+	updated := config.SslProfiles[profile.Name]
+	assert.Equal(t, updated.Ordinal, uint64(7))
+	assert.Equal(t, updated.OldestValidOrdinal, uint64(4))
+	for _, field := range []string{"groups", "signatureAlgorithms", "ciphers", "tls13CipherSuites"} {
+		_, present := empty.toRecord()[field]
+		assert.Assert(t, !present, field)
+		value, present := updated.updateRecord(profile)[field]
+		assert.Assert(t, present && value == nil, field)
+	}
+	legacy := empty
+	legacy.Protocols = "TLSv1.2 TLSv1.3"
+	migration := profile.updateRecord(legacy)
+	assert.Equal(t, migration["protocols"], "")
+	assert.Equal(t, migration["minProtocol"], "TLSv1.2")
+	assert.Equal(t, migration["maxProtocol"], "TLSv1.3")
+	rollback := legacy.updateRecord(profile)
+	assert.Equal(t, rollback["protocols"], "TLSv1.2 TLSv1.3")
+	for _, field := range []string{"minProtocol", "maxProtocol"} {
+		assert.Equal(t, rollback[field], "", field)
+		assert.Equal(t, empty.updateRecord(profile)[field], "", field)
+		_, present := legacy.updateRecord(empty)[field]
+		assert.Assert(t, !present, field)
+	}
+}
+
 func TestAddProxyProfile(t *testing.T) {
 	config := InitialConfig("foo", "bar", "undefined", true, 3)
 	config.AddProxyProfile(ProxyProfile{

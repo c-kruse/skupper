@@ -25,6 +25,54 @@ func TestFileSystemConfigurationRendererWithInputCertificates_Render(t *testing.
 	testFileSystemConfigurationRendererRender(t, true)
 }
 
+func TestPolicyRefreshPreservesSystemCredentials(t *testing.T) {
+	ss := fakeSiteState()
+	ss.CreateRouterAccess("skupper-local", 5671)
+	ss.CreateLinkAccessesCertificates()
+	ss.CreateBridgeCertificates()
+	renderer := FileSystemConfigurationRenderer{customOutputPath: t.TempDir()}
+	assert.NilError(t, renderer.Render(ss))
+	renderer.PreviousState = CopySiteState(ss)
+	certDir := path.Join(renderer.GetOutputPath(ss), string(api.CertificatesPath), "link-access-one")
+	before := map[string][]byte{}
+	for _, name := range []string{"ca.crt", "tls.crt", "tls.key"} {
+		data, err := os.ReadFile(path.Join(certDir, name))
+		assert.NilError(t, err)
+		before[name] = data
+	}
+
+	ss.Site.Spec.Settings = map[string]string{"tlsPolicy": "default"}
+	ss.RouterAccesses["link-access-one"].Spec.Settings = map[string]string{"tlsPolicy": "link"}
+	ss.ConfigMaps["default"] = &corev1.ConfigMap{Data: map[string]string{"policy.yaml": "minVersion: '1.3'\ngroups: [secp384r1]"}}
+	ss.ConfigMaps["link"] = &corev1.ConfigMap{Data: map[string]string{"policy.yaml": "groups: [X25519MLKEM768]"}}
+	assert.NilError(t, renderer.Render(ss))
+	name := renderer.RouterConfig.Listeners["link-access-one-inter-router"].SslProfile
+	profile := renderer.RouterConfig.SslProfiles[name]
+	assert.Equal(t, profile.Groups, "X25519MLKEM768")
+	assert.Equal(t, profile.MinProtocol, "")
+	assert.Assert(t, strings.HasSuffix(profile.CertFile, "/link-access-one/tls.crt"))
+	management := renderer.RouterConfig.Listeners["skupper-local-normal"].SslProfile
+	assert.Equal(t, management, "skupper-local-server")
+	managementProfile, found := renderer.RouterConfig.SslProfiles[management]
+	assert.Assert(t, found)
+	assert.Equal(t, managementProfile.MinProtocol, "TLSv1.3")
+	assert.Equal(t, renderer.RouterConfig.SslProfiles["listener-one-credentials"].Groups, "secp384r1")
+	for name, expected := range before {
+		data, err := os.ReadFile(path.Join(certDir, name))
+		assert.NilError(t, err)
+		assert.Assert(t, bytes.Equal(data, expected), "%s changed", name)
+	}
+
+	routerConfigPath := path.Join(renderer.GetOutputPath(ss), string(api.RouterConfigPath), "skrouterd.json")
+	accepted, err := os.ReadFile(routerConfigPath)
+	assert.NilError(t, err)
+	ss.ConfigMaps["link"].Data["policy.yaml"] = "minVersion: '1.3'\ngropus: [X25519]"
+	assert.ErrorContains(t, renderer.Render(ss), `field gropus not found`)
+	current, err := os.ReadFile(routerConfigPath)
+	assert.NilError(t, err)
+	assert.Assert(t, bytes.Equal(accepted, current), "invalid edit changed the rendered router config")
+}
+
 func testFileSystemConfigurationRendererRender(t *testing.T, addInputCertificates bool) {
 	ss := fakeSiteState()
 	ss.CreateLinkAccessesCertificates()
