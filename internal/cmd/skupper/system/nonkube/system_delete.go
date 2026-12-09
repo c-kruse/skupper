@@ -33,6 +33,7 @@ type CmdSystemDelete struct {
 	certificateHandler      *fs.CertificateHandler
 	securedAccessHandler    *fs.SecuredAccessHandler
 	secretHandler           *fs.SecretHandler
+	configMapHandler        *fs.ConfigMapHandler
 	file                    string
 	logger                  *slog.Logger
 }
@@ -59,6 +60,7 @@ func (cmd *CmdSystemDelete) NewClient(cobraCommand *cobra.Command, args []string
 	cmd.accessTokenHandler = fs.NewAccessTokenHandler(cmd.Namespace)
 	cmd.siteHandler = fs.NewSiteHandler(cmd.Namespace)
 	cmd.secretHandler = fs.NewSecretHandler(cmd.Namespace)
+	cmd.configMapHandler = fs.NewConfigMapHandler(cmd.Namespace)
 	cmd.certificateHandler = fs.NewCertificateHandler(cmd.Namespace)
 	cmd.securedAccessHandler = fs.NewSecuredAccessHandler(cmd.Namespace)
 	cmd.ParseInput = fs.ParseInput
@@ -228,6 +230,18 @@ func (cmd *CmdSystemDelete) Run() error {
 			} else {
 				crDeleted = true
 				fmt.Printf("Secret %s deleted\n", secret.Name)
+			}
+		}
+	}
+
+	for _, configMap := range parsedInput.ConfigMap {
+		if configMap.Name != "" {
+			err := cmd.configMapHandler.Delete(configMap.Name, false)
+			if err != nil {
+				cmd.logger.Error("Error while deleting configmap", slog.String("configmap", configMap.Name), slog.Any("error", err))
+			} else {
+				crDeleted = true
+				fmt.Printf("ConfigMap %s deleted\n", configMap.Name)
 			}
 		}
 	}

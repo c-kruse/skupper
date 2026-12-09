@@ -33,6 +33,7 @@ type CmdSystemApply struct {
 	certificateHandler      *fs.CertificateHandler
 	securedAccessHandler    *fs.SecuredAccessHandler
 	secretHandler           *fs.SecretHandler
+	configMapHandler        *fs.ConfigMapHandler
 	file                    string
 	logger                  *slog.Logger
 }
@@ -59,6 +60,7 @@ func (cmd *CmdSystemApply) NewClient(cobraCommand *cobra.Command, args []string)
 	cmd.accessTokenHandler = fs.NewAccessTokenHandler(cmd.Namespace)
 	cmd.siteHandler = fs.NewSiteHandler(cmd.Namespace)
 	cmd.secretHandler = fs.NewSecretHandler(cmd.Namespace)
+	cmd.configMapHandler = fs.NewConfigMapHandler(cmd.Namespace)
 	cmd.certificateHandler = fs.NewCertificateHandler(cmd.Namespace)
 	cmd.securedAccessHandler = fs.NewSecuredAccessHandler(cmd.Namespace)
 	cmd.ParseInput = fs.ParseInput
@@ -212,6 +214,16 @@ func (cmd *CmdSystemApply) Run() error {
 		} else {
 			crApplied = true
 			fmt.Printf("Secret %s added\n", secret.Name)
+		}
+	}
+
+	for _, configMap := range parsedInput.ConfigMap {
+		err := cmd.configMapHandler.Add(configMap, false)
+		if err != nil {
+			cmd.logger.Error("Error while adding configmap", slog.String("configmap", configMap.Name), slog.Any("error", err))
+		} else {
+			crApplied = true
+			fmt.Printf("ConfigMap %s added\n", configMap.Name)
 		}
 	}
 

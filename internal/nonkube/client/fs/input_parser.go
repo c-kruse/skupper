@@ -27,6 +27,7 @@ type InputFileResource struct {
 	SecuredAccess    []v2alpha1.SecuredAccess
 	MultiKeyListener []v2alpha1.MultiKeyListener
 	Secret           []corev1.Secret
+	ConfigMap        []corev1.ConfigMap
 }
 
 func ParseInput(namespace string, reader *bufio.Reader, result *InputFileResource) error {
@@ -114,6 +115,11 @@ func ParseInput(namespace string, reader *bufio.Reader, result *InputFileResourc
 				convertTo(obj, &secret)
 				secret.Namespace = namespace
 				result.Secret = append(result.Secret, secret)
+			case "ConfigMap":
+				var configMap corev1.ConfigMap
+				convertTo(obj, &configMap)
+				configMap.Namespace = namespace
+				result.ConfigMap = append(result.ConfigMap, configMap)
 			default:
 				logInvalidResource(gvk)
 			}
