@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"strconv"
 	"time"
 
 	"github.com/skupperproject/skupper/api/types"
@@ -220,17 +221,13 @@ func (s *SiteStateRenderer) routerContainerName() string {
 
 func (s *SiteStateRenderer) prepareContainers() error {
 	siteConfigPath := api.GetHostSiteHome(s.siteState.Site)
+	routerConfig := s.configRenderer.RouterConfig
+	localPort := strconv.Itoa(int(routerConfig.Listeners["skupper-local-normal"].Port))
 	s.containers = make(map[string]container.Container)
 	s.containers[types.RouterComponent] = container.Container{
 		Name:  s.routerContainerName(),
 		Image: images.GetRouterImageName(),
-		Env: map[string]string{
-			"APPLICATION_NAME":      "skupper-router",
-			"QDROUTERD_CONF":        "/etc/skupper-router/config/" + types.TransportConfigFile,
-			"QDROUTERD_CONF_TYPE":   "json",
-			"SKUPPER_SITE_ID":       s.configRenderer.RouterConfig.GetSiteMetadata().Id,
-			"SSL_PROFILE_BASE_PATH": "/etc/skupper-router",
-		},
+		Env:   common.RouterContainerEnv(routerConfig.GetSiteMetadata().Id, localPort),
 		Labels: map[string]string{
 			"skupper.io/v2-component": "router",
 			"skupper.io/site-id":      s.configRenderer.RouterConfig.GetSiteMetadata().Id,

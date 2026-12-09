@@ -113,13 +113,7 @@ func (s *SiteStateRenderer) prepareContainers() error {
 	s.containers[types.RouterComponent] = container.Container{
 		Name:  "{{.Namespace}}-skupper-router",
 		Image: images.GetRouterImageName(),
-		Env: map[string]string{
-			"APPLICATION_NAME":      "skupper-router",
-			"QDROUTERD_CONF":        "/etc/skupper-router/config/" + types.TransportConfigFile,
-			"QDROUTERD_CONF_TYPE":   "json",
-			"SKUPPER_SITE_ID":       s.configRenderer.RouterConfig.GetSiteMetadata().Id,
-			"SSL_PROFILE_BASE_PATH": "/etc/skupper-router",
-		},
+		Env:   common.RouterContainerEnv(s.configRenderer.RouterConfig.GetSiteMetadata().Id, "{{.SkupperLocalPort}}"),
 		Labels: map[string]string{
 			"skupper.io/v2-component": "router",
 			"skupper.io/site-id":      s.configRenderer.RouterConfig.GetSiteMetadata().Id,

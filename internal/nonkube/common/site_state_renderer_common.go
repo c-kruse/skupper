@@ -2,7 +2,9 @@ package common
 
 import (
 	"fmt"
+	"path"
 
+	"github.com/skupperproject/skupper/api/types"
 	"github.com/skupperproject/skupper/internal/qdr"
 	"github.com/skupperproject/skupper/internal/utils"
 	"github.com/skupperproject/skupper/pkg/apis/skupper/v2alpha1"
@@ -10,6 +12,22 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func RouterContainerEnv(siteID, localPort string) map[string]string {
+	const base = "/etc/skupper-router"
+	certs := path.Join(base, string(api.CertificatesPath), "skupper-local-client")
+	return map[string]string{
+		"APPLICATION_NAME":               "skupper-router",
+		"QDROUTERD_CONF":                 base + "/config/" + types.TransportConfigFile,
+		"QDROUTERD_CONF_TYPE":            "json",
+		"SKUPPER_SITE_ID":                siteID,
+		"SSL_PROFILE_BASE_PATH":          base,
+		"SKUPPER_ROUTER_BUS":             "amqps://127.0.0.1:" + localPort,
+		"SKUPPER_ROUTER_SSL_CERTIFICATE": path.Join(certs, "tls.crt"),
+		"SKUPPER_ROUTER_SSL_KEY":         path.Join(certs, "tls.key"),
+		"SKUPPER_ROUTER_SSL_TRUSTFILE":   path.Join(certs, "ca.crt"),
+	}
+}
 
 func CopySiteState(siteState *api.SiteState) *api.SiteState {
 	// Preserving loaded state
