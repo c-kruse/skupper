@@ -49,8 +49,10 @@ type ListenerFunction func(*skupperv2alpha1.Listener) *skupperv2alpha1.Listener
 type MultiKeyListenerFunction func(*skupperv2alpha1.MultiKeyListener) *skupperv2alpha1.MultiKeyListener
 
 type Bindings struct {
-	SiteId             string
-	ProfilePath        string
+	SiteId      string
+	ProfilePath string
+	// System sites write trust-only CAs under the Secret name, not the profile name.
+	UseSecretNameForCA bool
 	connectors         map[string]*skupperv2alpha1.Connector
 	listeners          map[string]*skupperv2alpha1.Listener
 	multiKeyListeners  map[string]*skupperv2alpha1.MultiKeyListener
@@ -381,7 +383,13 @@ func (b *Bindings) AddSslProfiles(config *qdr.RouterConfig) bool {
 				// use of the same secret where client auth *is* required
 				name := GetSslProfileName(c.Spec.TlsCredentials, c.Spec.UseClientCert)
 				if _, ok := profiles[name]; !ok {
-					profiles[name] = qdr.ConfigureSslProfile(name, b.ProfilePath, false)
+					directory := name
+					if b.UseSecretNameForCA {
+						directory = c.Spec.TlsCredentials
+					}
+					profile := qdr.ConfigureSslProfile(directory, b.ProfilePath, false)
+					profile.Name = name
+					profiles[name] = profile
 				}
 			} else {
 				if _, ok := profiles[c.Spec.TlsCredentials]; !ok {

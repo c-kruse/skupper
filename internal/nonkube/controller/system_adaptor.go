@@ -63,12 +63,16 @@ func (s *SystemAdaptor) syncWithRouter(desired *qdr.RouterConfig) error {
 // TODO: implement certificate rotation like in kube environments
 func (s *SystemAdaptor) syncSslProfileCredentialsToDisk(profiles map[string]qdr.SslProfile) error {
 
-	for certificateName, _ := range profiles {
+	for _, profile := range profiles {
+		certificateName := path.Base(path.Dir(profile.CaCertFile))
 		tlsCert := runtime.GetRuntimeTlsCert(s.namespace, certificateName)
 
 		_, err := os.Stat(tlsCert.CaPath)
 		if err != nil {
 			return fmt.Errorf("%s not available for certificate %s: %s\n", tlsCert.CaPath, certificateName, err)
+		}
+		if profile.CertFile == "" {
+			continue
 		}
 		_, err = os.Stat(tlsCert.CertPath)
 		if err != nil {
@@ -89,13 +93,10 @@ func (s *SystemAdaptor) addSslPathToProfileCredentials(profiles map[string]qdr.S
 	completedProfiles := make(map[string]qdr.SslProfile)
 	sslProfilePath := "/etc/skupper-router/runtime/certs"
 
-	for certificateName, profile := range profiles {
-
-		profile.CaCertFile = path.Join(sslProfilePath, certificateName, "ca.crt")
-		profile.CertFile = path.Join(sslProfilePath, certificateName, "tls.crt")
-		profile.PrivateKeyFile = path.Join(sslProfilePath, certificateName, "tls.key")
-
-		completedProfiles[certificateName] = profile
+	for name, profile := range profiles {
+		paths := qdr.ConfigureSslProfile(path.Base(path.Dir(profile.CaCertFile)), sslProfilePath, profile.CertFile != "")
+		profile.CaCertFile, profile.CertFile, profile.PrivateKeyFile = paths.CaCertFile, paths.CertFile, paths.PrivateKeyFile
+		completedProfiles[name] = profile
 	}
 
 	return completedProfiles

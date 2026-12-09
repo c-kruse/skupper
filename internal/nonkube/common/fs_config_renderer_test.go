@@ -25,6 +25,37 @@ func TestFileSystemConfigurationRendererWithInputCertificates_Render(t *testing.
 	testFileSystemConfigurationRendererRender(t, true)
 }
 
+func TestRenderTrustOnlyConnector(t *testing.T) {
+	ss := fakeSiteState()
+	connector := ss.Connectors["connector-one"]
+	connector.Spec.UseClientCert = false
+	secretName := connector.Spec.TlsCredentials
+	ca, err := certs.GenerateSecret("test-ca", "test-ca", nil, 0, nil)
+	assert.NilError(t, err)
+	ss.Secrets[secretName] = &corev1.Secret{Data: map[string][]byte{"ca.crt": ca.Data["tls.crt"]}}
+	ss.CreateLinkAccessesCertificates()
+	ss.CreateBridgeCertificates()
+
+	renderer := FileSystemConfigurationRenderer{customOutputPath: t.TempDir()}
+	assert.NilError(t, renderer.Render(ss))
+	for _, endpoint := range renderer.RouterConfig.Bridges.TcpConnectors {
+		if endpoint.Address != connector.Spec.RoutingKey {
+			continue
+		}
+		profile := renderer.RouterConfig.SslProfiles[endpoint.SslProfile]
+		assert.Equal(t, profile.Name, secretName+"-profile")
+		assert.Equal(t, profile.CertFile, "")
+		assert.Equal(t, profile.PrivateKeyFile, "")
+		caPath := path.Join(renderer.GetOutputPath(ss), string(api.CertificatesPath), secretName, "ca.crt")
+		assert.Assert(t, strings.HasSuffix(profile.CaCertFile, "/"+secretName+"/ca.crt"), profile.CaCertFile)
+		data, err := os.ReadFile(caPath)
+		assert.NilError(t, err)
+		assert.Assert(t, bytes.Equal(data, ca.Data["tls.crt"]))
+		return
+	}
+	t.Fatal("connector missing from rendered router config")
+}
+
 func TestPolicyRefreshPreservesSystemCredentials(t *testing.T) {
 	ss := fakeSiteState()
 	ss.CreateRouterAccess("skupper-local", 5671)

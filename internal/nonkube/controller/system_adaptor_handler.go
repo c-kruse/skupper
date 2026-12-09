@@ -105,6 +105,7 @@ func (s *SystemAdaptorHandler) buildBindings() (*site.Bindings, error) {
 	}
 	profilePath := api.GetInternalOutputPath(s.namespace, api.CertificatesPath)
 	bindings := site.NewBindings(profilePath)
+	bindings.UseSecretNameForCA = true
 	bindings.SetSiteId(siteState.SiteId)
 	for name, connector := range siteState.Connectors {
 		_ = bindings.UpdateConnector(name, connector)
