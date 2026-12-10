@@ -130,6 +130,7 @@ rules:
       - create
       - delete
       - update
+      - patch
   - apiGroups:
       - skupper.io
     resources:

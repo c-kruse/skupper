@@ -1,19 +1,18 @@
 package resources
 
 import (
-	"context"
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
+	"maps"
 	"strconv"
 
+	k8sresource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
 	skuppertypes "github.com/skupperproject/skupper/api/types"
-	"github.com/skupperproject/skupper/internal/images"
-	internalclient "github.com/skupperproject/skupper/internal/kube/client"
 	"github.com/skupperproject/skupper/internal/kube/resource"
 	"github.com/skupperproject/skupper/internal/kube/site/sizing"
 	skupperv2alpha1 "github.com/skupperproject/skupper/pkg/apis/skupper/v2alpha1"
@@ -32,27 +31,17 @@ type Labelling interface {
 	SetPodObjectMetadata(namespace string, name string, kind string, meta *metav1.ObjectMeta) bool
 }
 
-func resourceTemplates(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool) []resource.Template {
+func resourceTemplates(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) []resource.Template {
 	templates := []resource.Template{
 		{
 			Name:       "deployment",
 			Template:   routerDeploymentTemplate,
-			Parameters: getCoreParams(site, group, size, disableSecCtx).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router", "Deployment"),
-			Resource: schema.GroupVersionResource{
-				Group:    "apps",
-				Version:  "v1",
-				Resource: "deployments",
-			},
+			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router", "Deployment"),
 		},
 		{
 			Name:       "localService",
 			Template:   routerLocalServiceTemplate,
-			Parameters: getCoreParams(site, group, size, disableSecCtx).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router-local", "Service"),
-			Resource: schema.GroupVersionResource{
-				Group:    "",
-				Version:  "v1",
-				Resource: "services",
-			},
+			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router-local", "Service"),
 		},
 	}
 	return templates
@@ -169,7 +158,7 @@ func configDigest(config *skupperv2alpha1.SiteSpec) string {
 	return ""
 }
 
-func getCoreParams(site *skupperv2alpha1.Site, group string, size sizing.Sizing, disableSecCtx bool) *CoreParams {
+func getCoreParams(site *skupperv2alpha1.Site, group string, size sizing.Sizing, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) *CoreParams {
 	return &CoreParams{
 		SiteId:             site.GetSiteId(),
 		SiteName:           site.Name,
@@ -177,8 +166,8 @@ func getCoreParams(site *skupperv2alpha1.Site, group string, size sizing.Sizing,
 		Replicas:           1,
 		ServiceAccount:     site.Spec.GetServiceAccount(),
 		ConfigDigest:       configDigest(&site.Spec),
-		RouterImage:        images.GetRouterImageDetails(),
-		AdaptorImage:       images.GetKubeAdaptorImageDetails(),
+		RouterImage:        routerImage,
+		AdaptorImage:       adaptorImage,
 		Sizing:             size,
 		Labels:             map[string]string{},
 		EnableAntiAffinity: enableAntiAffinity(site),
@@ -186,14 +175,34 @@ func getCoreParams(site *skupperv2alpha1.Site, group string, size sizing.Sizing,
 	}
 }
 
-func Apply(clients internalclient.Clients, ctx context.Context, site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool) error {
-	for _, t := range resourceTemplates(site, group, size, labelling, disableSecCtx) {
-		_, err := t.Apply(clients.GetDynamicClient(), ctx, site.Namespace)
-		if err != nil {
-			return err
+// Derive renders native infrastructure from explicit inputs. In particular,
+// image selection belongs to the snapshot, not environment reads in derivation.
+func Derive(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) ([]*unstructured.Unstructured, error) {
+	// Quantity text is canonicalized by the API server. Author the same native
+	// representation without changing the caller's policy snapshot, otherwise
+	// equivalent values such as 0.6 and 600m would cause perpetual SSA attempts.
+	for _, resources := range []*sizing.ContainerResources{&size.Router, &size.Adaptor} {
+		resources.Requests, resources.Limits = maps.Clone(resources.Requests), maps.Clone(resources.Limits)
+		for _, values := range []map[string]string{resources.Requests, resources.Limits} {
+			for key, value := range values {
+				quantity, err := k8sresource.ParseQuantity(value)
+				if err != nil {
+					return nil, fmt.Errorf("invalid Site sizing %s: %w", key, err)
+				}
+				values[key] = quantity.String()
+			}
 		}
 	}
-	return nil
+	var result []*unstructured.Unstructured
+	for _, template := range resourceTemplates(site, group, size, labelling, disableSecCtx, routerImage, adaptorImage) {
+		object, err := template.Render()
+		if err != nil {
+			return nil, err
+		}
+		object.SetNamespace(site.Namespace)
+		result = append(result, object)
+	}
+	return result, nil
 }
 
 func enableAntiAffinity(site *skupperv2alpha1.Site) bool {

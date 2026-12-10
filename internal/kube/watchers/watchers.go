@@ -366,7 +366,9 @@ func (c *EventProcessor) WatchServices(options internalinterfaces.TweakListOptio
 	return addEventProcessorWatcher(c, handler, corev1.SchemeGroupVersion, informer)
 }
 
-func (c *EventProcessor) WatchPods(selector string, namespace string, handler PodHandler) *PodWatcher {
+// NewPodWatcher creates an observation with caller-owned lifetime.
+// It is not registered in the processor's static startup barrier.
+func (c *EventProcessor) NewPodWatcher(selector string, namespace string, handler PodHandler, transform cache.TransformFunc) *PodWatcher {
 	options := func(options *metav1.ListOptions) {
 		options.LabelSelector = selector
 	}
@@ -377,7 +379,14 @@ func (c *EventProcessor) WatchPods(selector string, namespace string, handler Po
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
 		options,
 	)
-	return addEventProcessorWatcher(c, handler, corev1.SchemeGroupVersion, informer)
+	if transform != nil {
+		if err := informer.SetTransform(transform); err != nil {
+			panic(err) // The informer has not started.
+		}
+	}
+	watcher := NewResourceWatcher(handler, corev1.SchemeGroupVersion, informer)
+	informer.AddEventHandler(c.newEventHandler(watcher))
+	return watcher
 }
 
 func (c *EventProcessor) WatchContourHttpProxies(options dynamicinformer.TweakListOptionsFunc, namespace string, handler DynamicHandler) *DynamicWatcher {

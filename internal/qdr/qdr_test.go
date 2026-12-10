@@ -442,6 +442,39 @@ func TestUnmarshalErrorInvalidLogValue(t *testing.T) {
 	}
 }
 
+func TestUnmarshalRouterConfigEntityCompatibility(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		port  int32
+	}{
+		{"integral decimal", `[["listener",{"name":"one","port":5672.0}]]`, 5672},
+		{"integral exponent", `[["listener",{"name":"one","port":5e3}]]`, 5000},
+		{"last duplicate field", `[["listener",{"name":"one","port":5001,"port":5002}]]`, 5002},
+		{"null duplicate field", `[["listener",{"name":"one","port":5001,"port":null}]]`, 0},
+		{"case variants", `[["listener",{"name":"one","port":5001,"Port":5002}]]`, 5001},
+		{"escaped key", `[["listener",{"name":"one","p\u006frt":5672}]]`, 5672},
+		{"last named entity", `[["listener",{"name":"one","port":5001}],["listener",{"name":"one","port":5002}]]`, 5002},
+		{"unknown entity and field", `[["extension",{"nested":[1,true,null]}],["listener",{"name":"one","port":5672,"extension":{"nested":1}}]]`, 5672},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, err := UnmarshalRouterConfig(test.input)
+			assert.NilError(t, err)
+			assert.Equal(t, len(config.Listeners), 1)
+			assert.Equal(t, config.Listeners["one"].Name, "one")
+			assert.Equal(t, config.Listeners["one"].Port, test.port)
+		})
+	}
+	// The legacy decoder normalizes numbers through float64, even in fields
+	// ultimately decoded as integers. Do not change that behavior in a fast path.
+	config, err := UnmarshalRouterConfig(`[["sslProfile",{"name":"local","ordinal":9007199254740993}]]`)
+	assert.NilError(t, err)
+	assert.Equal(t, config.SslProfiles["local"].Ordinal, uint64(9007199254740992))
+	_, err = UnmarshalRouterConfig(`[["extension",{"ignored":1e400}]]`)
+	assert.Assert(t, err != nil, "overflow in an unknown entity must still be rejected")
+}
+
 func checkLevel(t *testing.T, config *RouterConfig, mod string, level string) {
 	t.Helper()
 	entry, ok := config.LogConfig[mod]

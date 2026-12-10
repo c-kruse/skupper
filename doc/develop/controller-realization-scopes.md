@@ -31,6 +31,61 @@ changed to determine which scope(s) it may effect. For example, a Link in
 namespace "east" concerns the Site scope for namespace "east". Relevant scopes
 are then queued with their handler, and the resource handler returns.
 
+Static registration and Certificate/SecuredAccess dependency routing live in
+`internal/kube/controller/routing.go`, entered through `registerRouting`.
+Informer intake queues a resource handler and namespace/name key; that handler
+reads the **current cache**, including nil after deletion, and enqueues stable
+scope handlers on the same serial EventProcessor. Domain packages own snapshots,
+derivation, plans, execution and authorization; they do not register these
+scopes' watches or route invalidations. Namespace-indexed inventories propagate
+lookup errors rather than treating unavailable observations as empty state.
+
+The Site namespace handler is the only registered Site writer, including Access
+endpoint propagation to RouterAccess. Initial realization uses the same handler
+as later reconciliation. Native watches are field-selected to `skupper-router`
+(and `skupper-router-2` for Deployments), preserving foreign same-name blockers
+without depending on labels. Durable native identity anchors are restricted to
+these actual infrastructure names; arbitrary-name Site-owned native objects are
+not identity anchors. Site ConfigMaps use three disjoint exact-name watches
+(`skupper-router`, `skupper-router-2`, `skupper-network-status`) plus a disjoint
+router-config-marker watch for other names. Shared Service/Secret discovery and
+other ConfigMap consumers retain their separate observation contracts.
+
+Pod observation demand is reconstructed from live controlled Sites, Connector
+selectors and authorized AttachedConnector bindings, including source namespaces
+without a Site. Identical normalized namespace/selector subscriptions are shared;
+empty matching collections remain subscribed. The controller starts, synchronizes
+and retires these observations on the serial processor. Initial subscriptions
+join a second startup synchronization barrier. Later synchronization completes
+asynchronously and explicitly wakes consumers, including empty lists. A snapshot
+requires synchronized collections for its exact detached definitions, never
+interpreting an unavailable collection as no backends. Each selector retains its
+own observations so overlapping streams cannot erase each other's membership.
+Pod spec and managedFields are stripped before cache storage; metadata and full
+status remain for selection, ordering and diagnostics. Callbacks only enqueue
+scope work, never write routing. Shutdown stops subscriptions;
+retired callbacks cannot affect a replacement subscription's state. Grant HTTP commands retain their existing semantics
+and watches, but read a detached active Site without constructing a Site writer.
+Optional provider APIs are registered at setup and require restart after
+installation. An unavailable cache is not an empty synchronized inventory.
+
+Host Connector health checks belong to the kube-adaptor. Site publishes complete
+host connector intent and does not probe remote hosts or gate Configured on their
+reachability. The adaptor filters the running router's bridge configuration.
+
+Access routing explicitly includes the notified key when its definition is
+absent and discovers old Certificate targets and missing owners from unfiltered
+surviving outputs. After five queue requeues, recovery needs another notification,
+a surviving input/output resync, or restart inventory; deleted definitions do
+not resync. Only startup and the named controller-namespace `skupper` Gateway
+watch wake the singleton Gateway writer. Equal-resourceVersion notifications
+remain enabled for time-based renewal and eventual policy/control propagation.
+Site control changes additionally wake current Sites and surviving Site outputs:
+still-controlled targets must withdraw cross-namespace attachments when source
+control is lost. Site execution rechecks current-cache control at each write,
+including source-namespace status writes. Access policy/control fanout remains
+deferred; this does not broaden its routing contract.
+
 ### Scope Handlers
 
 Scope handlers follow a structure meant to reduce potential for side effects,
@@ -65,6 +120,175 @@ tlsCredentials Secrets.
 
 **Preserves** existing active Site, service port mappings, ssl profile ordinals
 and oldest-valid ordinal.
+
+Active Site identity comes from exclusively Site-owned surviving infrastructure,
+anchored first by the primary router ConfigMap. Without an ownership anchor,
+creation timestamp, namespace/name and UID provide deterministic selection. A
+same-name replacement never adopts old-UID or foreign outputs. Failed derivation
+never substitutes an empty desired state for cleanup. Without a live active Site,
+owner-gone infrastructure is left to Kubernetes garbage collection. SecuredAccess
+cleanup requires its exact RouterAccess author to be observed; cache absence does
+not prove author deletion. An unobserved default author's placeholder UID defers
+its existing exposure instead of adopting, deleting or replacing it. Obsolete HA
+outputs and Listener Services still retire from complete desired inventory,
+including host changes and disappearing per-target destinations. Unrelated binding
+errors do not gate this cleanup or become Site/handler errors. Listener Service
+metadata can be repaired only with exclusive current-Site API/name/UID ownership.
+Deletion additionally requires the specific output markers and observed
+UID/resourceVersion preconditions. Marker loss can deliberately retain
+an obsolete output rather than authorize unsafe deletion.
+
+Listener and MultiKeyListener share Service-port arbitration. A published claim
+on an exclusively current-Site-owned Service wins over newcomers of either kind
+while its definition still requests that host and port, including per-target
+Services. TLS errors do not release the claim. Host/port changes, deletion and
+disappearing per-target destinations release it; a former winner cannot displace
+a new incumbent. Without an incumbent, existing deterministic ordering remains.
+An occupied per-target port reports a Listener error without withdrawing its
+base or other non-conflicting targets. Foreign/reserved Service refusals remain.
+Each authored port records its kind/name in the reserved Service annotation
+`internal.skupper.io/listener-claim-<port>`, after metadata templates. Obsolete
+claim annotations are removed. Legacy Services backfill from their port name
+and primary router target; surviving router configuration is a fallback when the
+Service is absent. If both kinds have the same encoded legacy port name and no
+explicit claim or primary router target survives, the old claimant cannot be
+recovered and deterministic ordering resolves that ambiguity.
+
+Planning refusals are output-local and all API errors still reach retries even
+when failure statuses are written. Access authoring failures do not stop native
+infrastructure or router configuration. Certificate/TLS persistence failures still
+block dependent configuration publication. Binding Configured reports its own first
+broken dependency; unrelated Access errors remain on Site and the relevant Access.
+A user-owned default-name RouterAccess is ordinary input, not overwritten; Site
+reports that its default access was not authored. RouterAccess reports missing TLS
+credentials on itself without turning that ordinary input condition into a Site error.
+On an edge Site, every RouterAccess is rejected: Configured is False/Error,
+no router listeners or SecuredAccess are realized, and prior owned exposure and
+endpoints are withdrawn. Existing definitions are retained for correction or a
+Site mode change. Edge Sites do not author default incoming RouterAccess; an
+explicit spec.linkAccess request sets Site Configured to False/Error without
+blocking unrelated realization or causing retries. Empty/none linkAccess remains
+valid. Outgoing Links still select edge-role connectors. Interior Sites retain
+both default roles. RouterAccess validation is resource-local, not a retryable
+Site failure.
+
+Malformed network status retains Site's last confirmed network inventory for
+per-target realization and does not prevent ordinary routing. Listener and Connector
+Matched/Ready are Pending without a ready router or readable network status, so stale
+membership cannot claim readiness. MultiKeyListener and AttachedConnectorBinding keep
+their existing matching gates. Port recovery, native ownership, legacy selector
+migration and readable router-config carry-forward semantics are unchanged.
+Incomplete derivation preserves the previous matching conditions rather than
+inferring router readiness from partial observations. Malformed network status is
+logged even without a ready router. Unreadable router configuration and TLS
+revision derivation failures still fail closed; configuration rebuild and routing
+fragment recovery are not implemented.
+
+### Site Certificate definitions
+
+Site plans its three infrastructure Certificate definitions from the synchronized
+Certificate inventory, then executes only changed typed creates or UID/RV-guarded
+updates. The retired incremental Site writer and its Pod callbacks, startup
+recovery, Certificate/Access Ensure APIs and Certificate write-through acknowledgment cache
+are removed with this cutover. Each existing output must have exactly
+one owner identifying the current Site API/name/UID; unowned, foreign, co-owned,
+old-UID and Access-aggregate-marked objects are conflicts, not adoption candidates.
+A deleting Certificate blocks realization until a fresh observation permits it.
+This deliberately tightens the old Ensure acceptance of controlled co-owned objects.
+
+Planning preserves status and unrelated metadata, evaluates captured metadata
+policy, and maintains the controlled marker and the active Site's hosts annotation
+used by Certificate realization. Policy cannot delegate these outputs to the
+Access aggregate. Missing protocol markers can be repaired only after exclusive
+ownership is established. Equal host sets retain their observed representation;
+only final metadata/spec differences authorize a write. An AlreadyExists or
+update conflict is returned for ordinary retry and fresh informer observation,
+not resolved by an executor live read. Restart reconstructs unfinished writes
+from durable objects. The Certificate scope still owns Secret issuance/status;
+SecuredAccess's separate Certificate aggregate and shared-host rules are unchanged.
+
+### Native SSA success cache
+
+Deployment, Service, ServiceAccount, Role and RoleBinding intent contains only
+Site-authored fields. A controller-local, 16,384-entry instance of the shared
+`resource.SSASuccessCache` remembers successful nonforcing main-resource apply
+requests (SecuredAccess uses a separate 1,024-entry instance). Each receipt contains GVK, namespace,
+name, UID, the **successful response's resourceVersion**, field manager and a
+SHA-256 digest of the original authored JSON payload, before execution adds
+UID/RV guards. It stores no resource objects. Only successful real SSA records a
+receipt: POST, ownership handoff, failed/uncertain writes and dry runs do not.
+
+A hit means **this request already succeeded at this observed revision**, not
+that authored values literally equal the admitted object. Admission may rewrite
+an authored value; a successful response still establishes a receipt. Changed
+intent (including ownership-only acquisition/release or owned-field omission),
+manager, UID or observed RV causes an apply. Even unrelated/status-only RV
+changes miss. JSON map-key order is immaterial; list order remains significant.
+There is no local observed-schema/defaulting/managed-fields comparison and no
+server-version gate on lookup. The compiled native schema is still used for
+POST provenance and the existing ownership handoff, not on settled cache hits.
+
+Cache loss, eviction and restart cause server reevaluation, not lost desired
+state or a special recovery path. The cache is scoped to one cluster and fixed
+apply policy. It has no TTL or periodic admission-refresh guarantee; admission
+policy changes without an object revision are not observed. An old receipt can
+match a stale informer observation until the watch catches up, not a linearizable
+read. Missing resources use POST, not `resourceVersion=0`, which is not a native
+create-only guard. Existing applies carry observed UID and resourceVersion, and
+ownership/control checks precede lookup and every write. Gateway/TLSRoute keep
+the Access contract: the shared Gateway's authority is its reserved location,
+observed authorized writes force-correct with an RV guard, and unseen writes are
+nonforcing. Site native resources do not inherit that force/adoption policy.
+
+POST and the previous typed Site writer leave Update ownership, which can
+conflict even with an Apply manager of the same name. After proving exclusive
+current-Site ownership, planning prepares a UID/RV-guarded metadata-only handoff
+for the `skupper-controller` and legacy `controller` Update entries. New POSTs
+persist the original authored field set in the temporary
+`internal.skupper.io/native-initial-fields` annotation. Handoff transfers only
+proven authored fields still owned by those Update entries into this writer's
+Apply ownership using client-go's `csaupgrade.UpgradeManagedFields` on that
+projection, and removes the annotation atomically. Its stock whole-Update upgrade
+would also claim defaults and allocations, so those entries are retained
+separately. Previous authored fields
+remain known even if inputs change before first apply or a restart interrupts
+execution, allowing SSA to remove obsolete ports or metadata. All other managers
+and nonauthored defaults/allocations retain their ownership and values.
+
+Legacy typed Services author their ports/selectors, Roles their rules, and
+RoleBindings their subjects/roleRef; those bounded domains provide migration
+provenance. Other legacy metadata without previous authorship evidence keeps the
+old preservation policy. Legacy router Deployments already used SSA, whose
+previous field set is durable provenance. An Update-only Deployment without
+either that provenance or the POST annotation is an error, not permission to
+infer authorship from all defaulted fields. Namespace control is checked
+separately before each request. No force or process-local migration flag is used.
+
+### Durable TLS revisions
+
+The TLS Secret's `internal.skupper.io/tls-profile-context` annotation records each
+profile's ordinal, `contentSHA256` (the existing checksum of Secret Data), and
+`oldestValidOrdinal`. The content association is committed with the observed
+Secret resourceVersion before it is published in router configuration. Observed
+router revisions are recovery lower bounds, not publishable associations; a
+different profile's successful write must not publish an uncommitted revision.
+Recovery never lowers a durable ordinal or oldest-valid ordinal. Publication is
+retried even if the Secret annotation is already settled, and persistence or
+publication errors reach the resource callback's queue retry boundary.
+
+An old context without a content digest cannot identify which contents its
+ordinal described. Backfill reserves one fresh revision above the maximum Secret
+and observed router revision, then persists the association. This is a one-time
+revision advance even for unchanged legacy content; an unassociated new profile
+starts at revision 1. Unused profile associations remain on the Secret so removal
+and reintroduction cannot reuse a revision. Existing adaptors tolerate the extra
+JSON fields; running an older controller as a concurrent writer or downgrading
+its recovery logic does not preserve this contract. The real-API regression is
+validated against Kubernetes 1.33.0 and covers interrupted Secret/config writes,
+restart, stale resourceVersion rejection and zero settled mutating requests.
+Certificate authoring, TLS write/mount prerequisites and independent native-output
+failure progress are also tested through the registered Controller boundary.
+These API checks do not establish lossless HA traffic or mixed-writer safety.
 
 ## Certificate Scope
 

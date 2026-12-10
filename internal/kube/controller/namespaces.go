@@ -66,6 +66,29 @@ func (c *NamespaceConfig) isControlled(namespace string) bool {
 	return true
 }
 
+// observedIsControlled is the Site executor/HTTP-reader boundary. It uses the
+// current synchronized cache, not the queue-owned config or logging maps: a
+// queued old Site event cannot authorize writes after observed control loss.
+// This does not change Access's deliberately deferred policy/control fanout.
+func (c *NamespaceConfig) observedIsControlled(namespace string) bool {
+	if c.watcher == nil || c.watcher.IsStopped() || !c.watcher.HasSynced()() {
+		return false
+	}
+	cm, err := c.watcher.Get(namespace + "/" + namespaceConfigName)
+	if err != nil {
+		return false
+	}
+	if cm != nil {
+		if controller, ok := cm.Data[controllerSettingKey]; ok {
+			if !strings.Contains(controller, "/") {
+				controller = namespace + "/" + controller
+			}
+			return controller == c.controllerName
+		}
+	}
+	return !c.requireExplicitControl
+}
+
 func (c *NamespaceConfig) get(namespace string, setting string) (string, bool) {
 	key := namespace + "/" + namespaceConfigName
 	cm, ok := c.config[key]
@@ -76,11 +99,17 @@ func (c *NamespaceConfig) get(namespace string, setting string) (string, bool) {
 	return value, ok
 }
 
-func (c *NamespaceConfig) watch(eventProcessor *watchers.EventProcessor, namespace string) {
+func (c *NamespaceConfig) watch(eventProcessor *watchers.EventProcessor, namespace string, changed func()) {
 	options := func(options *metav1.ListOptions) {
 		options.FieldSelector = "metadata.name=" + namespaceConfigName
 	}
-	c.watcher = eventProcessor.WatchConfigMaps(options, namespace, c.update)
+	c.watcher = eventProcessor.WatchConfigMaps(options, namespace, func(key string, cm *corev1.ConfigMap) error {
+		if err := c.update(key, cm); err != nil {
+			return err
+		}
+		changed()
+		return nil
+	})
 }
 
 func (c *NamespaceConfig) recover() {
