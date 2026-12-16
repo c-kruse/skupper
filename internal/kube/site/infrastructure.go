@@ -150,7 +150,7 @@ func Derive(s Snapshot) (Desired, error) {
 		service := &corev1.Service{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
 			ObjectMeta: metav1.ObjectMeta{Namespace: s.Namespace, Name: host, OwnerReferences: refs,
 				Labels: map[string]string{"internal.skupper.io/listener": names[0]}, Annotations: map[string]string{"internal.skupper.io/controlled": "true"}},
-			Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: getLabelsForRouter(), Ports: ports},
+			Spec: corev1.ServiceSpec{Selector: getLabelsForRouter(), Ports: ports},
 		}
 		value, err := runtime.DefaultUnstructuredConverter.ToUnstructured(service)
 		if err != nil {

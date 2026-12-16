@@ -146,12 +146,25 @@ func TestSiteScopeListenerIncumbency(t *testing.T) {
 				}
 				add("z-incumbent", incumbentMulti)
 				assert.NilError(t, h.run())
+				service, err := clients.Kube.CoreV1().Services("test").Get(ctx, "shared", metav1.GetOptions{})
+				assert.NilError(t, err)
+				service.Spec.Type = corev1.ServiceTypeNodePort
+				if incumbentMulti {
+					service.Spec.Type = corev1.ServiceTypeLoadBalancer
+				}
+				_, err = clients.Kube.CoreV1().Services("test").Update(ctx, service, metav1.UpdateOptions{})
+				assert.NilError(t, err)
 				add("a-contender", contenderMulti)
 				check := func(name string, multi bool) {
 					t.Helper()
+					before, err := clients.Kube.CoreV1().Services("test").Get(ctx, "shared", metav1.GetOptions{})
+					assert.Assert(t, err == nil || apierrors.IsNotFound(err))
 					assert.NilError(t, h.run())
 					service, err := clients.Kube.CoreV1().Services("test").Get(ctx, "shared", metav1.GetOptions{})
 					assert.NilError(t, err)
+					if before != nil {
+						assert.Equal(t, service.Spec.Type, before.Spec.Type)
+					}
 					assert.Equal(t, len(service.Spec.Ports), 1)
 					port, endpoint := name, "listener/"+name
 					if multi {
