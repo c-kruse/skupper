@@ -31,7 +31,7 @@ func (c *Controller) reconcilePodWatches() error {
 	s := c.siteCaches
 	for _, ready := range []func() bool{s.Sites.HasSynced(), s.Connectors.HasSynced(), s.Attached.HasSynced(), s.Bindings.HasSynced()} {
 		if !ready() {
-			return fmt.Errorf("Pod subscription definitions not synchronized")
+			return fmt.Errorf("%w: Pod subscription definitions not synchronized", watchers.ErrObservationPending)
 		}
 	}
 	desired := map[site.PodSubscription]bool{}
@@ -153,8 +153,11 @@ func (c *Controller) snapshotPods(s site.Snapshot) (map[site.PodSubscription][]*
 	result := map[site.PodSubscription][]*corev1.Pod{}
 	for _, query := range site.PodSubscriptions(s) {
 		observation := c.pods.watches[query]
-		if observation == nil || observation.watcher.IsStopped() || !observation.watcher.HasSynced()() {
-			return nil, fmt.Errorf("Pod observation not synchronized: %s selector %q", query.Namespace, query.Selector)
+		if observation != nil && observation.watcher.IsStopped() {
+			return nil, fmt.Errorf("Pod observation stopped: %s selector %q", query.Namespace, query.Selector)
+		}
+		if observation == nil || !observation.watcher.HasSynced()() {
+			return nil, fmt.Errorf("%w: Pod observation not synchronized: %s selector %q", watchers.ErrObservationPending, query.Namespace, query.Selector)
 		}
 		result[query] = observation.watcher.List()
 	}

@@ -3,6 +3,7 @@
 package watchers
 
 import (
+	"errors"
 	"log/slog"
 	"time"
 
@@ -36,6 +37,9 @@ import (
 	skupperv2alpha1interfaces "github.com/skupperproject/skupper/pkg/generated/client/informers/externalversions/internalinterfaces"
 	skupperv2alpha1informer "github.com/skupperproject/skupper/pkg/generated/client/informers/externalversions/skupper/v2alpha1"
 )
+
+// ErrObservationPending requests a retry while required caches synchronize.
+var ErrObservationPending = errors.New("observation pending")
 
 // ResourceChange is the form in which events are added to the
 // EventProcessor's work queue. Each ResourceChange event has a key
@@ -221,7 +225,11 @@ func (c *EventProcessor) process() bool {
 		err := evt.Handler.Handle(evt)
 		if err != nil {
 			hasError = true
-			c.logger.Error("Error while handling event",
+			log, message := c.logger.Error, "Error while handling event"
+			if errors.Is(err, ErrObservationPending) {
+				log, message = c.logger.Debug, "Waiting for observations"
+			}
+			log(message,
 				slog.String("errorKey", c.errorKey),
 				slog.String("eventDescription", evt.Handler.Describe(evt)),
 				slog.Any("error", err))

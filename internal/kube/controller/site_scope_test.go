@@ -682,10 +682,9 @@ func TestObserveSiteIndependentOfEndpointReadiness(t *testing.T) {
 	assert.NilError(t, h.run())
 	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Create(ctx, f.site("a-new-site", "test", "none", false, false), metav1.CreateOptions{})
 	assert.NilError(t, err)
-	h.scope.Caches.Pods = func(site.Snapshot) (map[site.PodSubscription][]*corev1.Pod, error) {
-		return nil, errors.New("new selector not synchronized")
-	}
-	assert.Assert(t, h.run() != nil, "reconciliation still requires complete Pod observations")
+	c := &Controller{}
+	h.scope.Caches.Pods = c.snapshotPods
+	assert.Assert(t, errors.Is(h.run(), watchers.ErrObservationPending), "reconciliation still requires complete Pod observations")
 	observed, err := h.scope.ObserveSite("test")
 	assert.NilError(t, err)
 	assert.Equal(t, observed.Name, "incumbent")

@@ -95,8 +95,11 @@ func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 		required = append(required, cache)
 	}
 	for _, cache := range required {
-		if cache.IsStopped() || !cache.HasSynced()() {
-			return s, fmt.Errorf("Site identity inventories not synchronized")
+		if cache.IsStopped() {
+			return s, fmt.Errorf("Site identity inventory stopped")
+		}
+		if !cache.HasSynced()() {
+			return s, fmt.Errorf("%w: Site identity inventories not synchronized", watchers.ErrObservationPending)
 		}
 	}
 	sites, err := w.Sites.ListNamespace(namespace)
@@ -163,8 +166,11 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters) 
 		required = append(required, cache)
 	}
 	for _, cache := range required {
-		if cache.IsStopped() || !cache.HasSynced()() {
-			return s, fmt.Errorf("Site snapshot inventories not synchronized")
+		if cache.IsStopped() {
+			return s, fmt.Errorf("Site snapshot inventory stopped")
+		}
+		if !cache.HasSynced()() {
+			return s, fmt.Errorf("%w: Site snapshot inventories not synchronized", watchers.ErrObservationPending)
 		}
 	}
 	s, err := w.siteIdentity(namespace)
