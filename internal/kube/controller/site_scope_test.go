@@ -395,6 +395,9 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 	assert.NilError(t, err)
 	h := newSiteScopeTest(t, clients)
 	metadata := labels.NewLabelsAndAnnotations("controller")
+	assert.NilError(t, metadata.Update("controller/all", &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Namespace: "controller", Name: "all", Labels: map[string]string{"skupper.io/label-template": "true", "policy": "applied"}, Annotations: map[string]string{"policy": "applied"},
+	}}))
 	for _, entry := range []struct{ name, selector, value string }{{"a", "skupper.io/component=router", "first"}, {"z", "precedence=first", "last"}} {
 		assert.NilError(t, metadata.Update("controller/"+entry.name, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "controller", Name: entry.name, Labels: map[string]string{"skupper.io/label-template": "true", "precedence": entry.value}}, Data: map[string]string{"kind": "Deployment", "labelSelector": entry.selector, "includePods": "true"}}))
 	}
@@ -409,9 +412,20 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 		assert.NilError(t, err)
 		assert.Equal(t, object.GetOwnerReferences()[0].UID, definition.UID)
 		assert.Equal(t, object.GetLabels()["precedence"], "last")
+		assert.Equal(t, object.GetAnnotations()["policy"], "applied")
 		podLabels, _, err := unstructured.NestedStringMap(object.Object, "spec", "template", "metadata", "labels")
 		assert.NilError(t, err)
 		assert.Equal(t, podLabels["precedence"], "last")
+	}
+	service, err := clients.Kube.CoreV1().Services("test").Get(ctx, "skupper-router-local", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Equal(t, service.Labels["policy"], "applied")
+	assert.Equal(t, service.Annotations["policy"], "applied")
+	for _, gvr := range []schema.GroupVersionResource{{Version: "v1", Resource: "serviceaccounts"}, {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}, {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}} {
+		object, err := clients.Dynamic.Resource(gvr).Namespace("test").Get(ctx, "skupper-router", metav1.GetOptions{})
+		assert.NilError(t, err)
+		assert.Equal(t, object.GetLabels()["policy"], "", gvr.Resource)
+		assert.Equal(t, object.GetAnnotations()["policy"], "", gvr.Resource)
 	}
 	roles, err := clients.Dynamic.Resource(schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"}).Namespace("test").List(ctx, metav1.ListOptions{})
 	assert.NilError(t, err)

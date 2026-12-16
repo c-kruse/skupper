@@ -236,7 +236,7 @@ func (s Snapshot) observedNative(desired *unstructured.Unstructured) (*unstructu
 }
 
 func (s Snapshot) applyNativeMetadata(desired, observed *unstructured.Unstructured) error {
-	if s.Metadata == nil {
+	if s.Metadata == nil || (desired.GetKind() != "Deployment" && desired.GetKind() != "Service") {
 		return nil
 	}
 	policyName := desired.GetName()
