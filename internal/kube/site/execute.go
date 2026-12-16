@@ -208,7 +208,7 @@ func (e *siteExecution) applyNative(operation nativeOperation) error {
 		return e.run(object.GetKind(), "plan", object, func() error { return operation.err })
 	}
 	if !operation.required {
-		e.results = append(e.results, siteActionResult{kind: object.GetKind(), namespace: object.GetNamespace(), name: object.GetName(), action: "apply", outcome: "unchanged"})
+		e.results = append(e.results, siteActionResult{kind: object.GetKind(), namespace: object.GetNamespace(), name: object.GetName(), action: "update", outcome: "unchanged"})
 		return nil
 	}
 	if len(operation.handoff) != 0 {

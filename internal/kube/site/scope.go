@@ -52,7 +52,8 @@ func (m *Scope) ObserveSite(namespace string) (*skupperv2alpha1.Site, error) {
 func (m *Scope) Handle(event watchers.ResourceChange) (err error) {
 	phase := "key"
 	var results []siteActionResult
-	defer func() { m.logResults(event.Key, phase, results, err) }()
+	var networkErr, sizingErr error
+	defer func() { m.logResults(event.Key, phase, results, networkErr, sizingErr, err) }()
 	if event.Key == "" || strings.Contains(event.Key, "/") {
 		return fmt.Errorf("Site scope requires a namespace key")
 	}
@@ -75,12 +76,7 @@ func (m *Scope) Handle(event watchers.ResourceChange) (err error) {
 	}
 	phase = "plan"
 	desired, inputErr := Derive(snapshot)
-	if desired.NetworkError != nil {
-		slog.Warn("Could not read network status", "component", "kube.site.scope", "scope", "Site", "key", event.Key, "error", desired.NetworkError)
-	}
-	if desired.SizingError != nil {
-		slog.Warn("Could not apply all Site sizing settings", "component", "kube.site.scope", "scope", "Site", "key", event.Key, "error", desired.SizingError)
-	}
+	networkErr, sizingErr = desired.NetworkError, desired.SizingError
 	derivationComplete := inputErr == nil
 	var plan sitePlan
 	if derivationComplete {
@@ -116,10 +112,20 @@ func requiresFreshSnapshot(results []siteActionResult) bool {
 	return false
 }
 
-func (m *Scope) logResults(key, phase string, results []siteActionResult, err error) {
+func (m *Scope) logResults(key, phase string, results []siteActionResult, networkErr, sizingErr, err error) {
 	logger := slog.Default().With("component", "kube.site.scope", "scope", "Site", "key", key)
-	failed, unchanged := 0, 0
+	actions, failed, unchanged := 0, 0, 0
 	for _, result := range results {
+		if result.action == "plan" || result.action == "blocked" {
+			diagnosticPhase := "plan"
+			if result.action == "blocked" {
+				diagnosticPhase = "execute"
+			}
+			logger.Debug(result.logMessage(), "kind", result.kind, "namespace", result.namespace, "name", result.name,
+				"phase", diagnosticPhase, "outcome", result.outcome, "error", result.err)
+			continue
+		}
+		actions++
 		level := slog.LevelInfo
 		if result.outcome == "unchanged" {
 			level = slog.LevelDebug
@@ -128,15 +134,11 @@ func (m *Scope) logResults(key, phase string, results []siteActionResult, err er
 			level = slog.LevelError
 			failed++
 		}
-		action := result.action
-		if action == "" {
-			action = "ensure"
-		}
 		attributes := []any{"kind", result.kind, "namespace", result.namespace, "name", result.name,
-			"action", action, "outcome", result.outcome, "duration", result.duration}
+			"action", result.action, "outcome", result.outcome, "duration", result.duration}
 		if result.err != nil {
 			attributes = append(attributes, "error", result.err)
-		} else if action == "status" {
+		} else if result.action == "status" {
 			conditions := make([]map[string]any, 0, len(result.conditions))
 			for _, condition := range result.conditions {
 				conditions = append(conditions, map[string]any{"type": condition.Type, "status": condition.Status,
@@ -144,12 +146,51 @@ func (m *Scope) logResults(key, phase string, results []siteActionResult, err er
 			}
 			attributes = append(attributes, "conditions", conditions)
 		}
-		logger.Log(context.Background(), level, "Site scope action", attributes...)
+		logger.Log(context.Background(), level, result.logMessage(), attributes...)
+	}
+	if networkErr != nil {
+		logger.Debug("Could not read network status", "outcome", "failed", "error", networkErr)
+	}
+	if sizingErr != nil {
+		level := slog.LevelDebug
+		if actions > unchanged {
+			level = slog.LevelWarn
+		}
+		logger.Log(context.Background(), level, "Could not apply all Site sizing settings", "outcome", "failed", "error", sizingErr)
 	}
 	outcome := "succeeded"
 	if err != nil {
 		outcome = "failed"
 	}
-	logger.Debug("Reconciled Site scope", "phase", phase, "actions", len(results), "failed_actions", failed,
+	logger.Debug("Reconciled Site scope", "phase", phase, "actions", actions, "failed_actions", failed,
 		"unchanged_actions", unchanged, "outcome", outcome, "error", err)
+}
+
+func (r siteActionResult) logMessage() string {
+	target := r.kind + " " + r.namespace + "/" + r.name
+	if r.action == "plan" {
+		return "Could not plan changes to " + target
+	}
+	if r.action == "blocked" {
+		return "Skipped " + target + " because a prerequisite failed"
+	}
+	if r.outcome == "unchanged" {
+		return target + " unchanged"
+	}
+	if r.err != nil {
+		if r.action == "status" {
+			return "Could not update status for " + target
+		}
+		return "Could not " + r.action + " " + target
+	}
+	switch r.action {
+	case "create":
+		return "Created " + target
+	case "delete":
+		return "Deleted " + target
+	case "status":
+		return "Updated status for " + target
+	default:
+		return "Updated " + target
+	}
 }
