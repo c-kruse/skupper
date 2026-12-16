@@ -47,11 +47,7 @@ type profileContextSet []profileContext
 // resolveProfileContext associates Secret content with a durable revision.
 // Persisted and config revisions set its lower bound on every call.
 // New content and legacy contexts without checksums advance the revision.
-func resolveProfileContext(secret *corev1.Secret, profileName string, ordinal, oldest, prior uint64) (profileContext, error) {
-	contexts, _, err := fromSecret(secret)
-	if err != nil {
-		return profileContext{}, fmt.Errorf("decode TLS context for %s/%s: %w", secret.Namespace, secret.Name, err)
-	}
+func resolveProfileContext(secret *corev1.Secret, contexts profileContextSet, profileName string, ordinal, oldest, prior uint64) (profileContext, error) {
 	var persisted profileContext
 	found := false
 	for _, entry := range contexts {
@@ -87,7 +83,8 @@ func resolveProfileContext(secret *corev1.Secret, profileName string, ordinal, o
 func PlanTLSProfiles(secret *corev1.Secret, profiles map[string]qdr.SslProfile, prior uint64) (*corev1.Secret, map[string]qdr.SslProfile, error) {
 	previous, _, err := fromSecret(secret)
 	if err != nil {
-		return nil, nil, err
+		// Rebuild unreadable context from observed config revisions and current content.
+		previous = nil
 	}
 	if override, ok := secret.Annotations[AnnotationKeyTlsPriorValidRevisions]; ok {
 		if parsed, err := strconv.ParseUint(override, 10, 64); err == nil {
@@ -97,7 +94,7 @@ func PlanTLSProfiles(secret *corev1.Secret, profiles map[string]qdr.SslProfile, 
 	contexts := slices.Clone(previous)
 	resolved := make(map[string]qdr.SslProfile, len(profiles))
 	for name, profile := range profiles {
-		association, err := resolveProfileContext(secret, name, profile.Ordinal, profile.OldestValidOrdinal, prior)
+		association, err := resolveProfileContext(secret, previous, name, profile.Ordinal, profile.OldestValidOrdinal, prior)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -167,8 +164,8 @@ func updateSecret(secret *corev1.Secret, context profileContextSet) (bool, error
 		return false, nil
 	}
 	slices.SortFunc(context, orderByProfileName)
-	prev, _, _ := fromSecret(secret)
-	if equivalent(prev, context) {
+	prev, _, err := fromSecret(secret)
+	if err == nil && equivalent(prev, context) {
 		return false, nil
 	}
 	raw, err := json.Marshal(context)

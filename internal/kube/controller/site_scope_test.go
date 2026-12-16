@@ -326,6 +326,29 @@ func TestSiteScopeInterruptedTLSRecovery(t *testing.T) {
 	h.restart()
 	assert.NilError(t, h.run())
 	assert.DeepEqual(t, h.config("skupper-router"), before)
+	saved, err = clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
+	assert.NilError(t, err)
+	saved.Annotations["internal.skupper.io/tls-profile-context"] = "{bad"
+	_, err = clients.Kube.CoreV1().Secrets("test").Update(ctx, saved, metav1.UpdateOptions{})
+	assert.NilError(t, err)
+	blocked = true
+	h.restart()
+	assert.ErrorContains(t, h.run(), "interrupted config write")
+	assert.Equal(t, h.config("skupper-router").SslProfiles["credentials-profile"].Ordinal, uint64(9))
+	repaired, err := clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Assert(t, repaired.Annotations["internal.skupper.io/tls-profile-context"] != "{bad")
+	assert.DeepEqual(t, repaired.Data, saved.Data)
+	blocked = false
+	h.restart()
+	assert.NilError(t, h.run())
+	for _, name := range []string{"skupper-router", "skupper-router-2"} {
+		assert.Equal(t, h.config(name).SslProfiles["credentials-profile"].Ordinal, uint64(10))
+	}
+	before = h.config("skupper-router")
+	h.restart()
+	assert.NilError(t, h.run())
+	assert.DeepEqual(t, h.config("skupper-router"), before)
 	current, err := clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
 	assert.NilError(t, err)
 	current.Status.Network = nil
