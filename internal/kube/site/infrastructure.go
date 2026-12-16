@@ -29,7 +29,7 @@ type Desired struct {
 	LinkAccessError    error
 	Accesses           []*skupperv2alpha1.SecuredAccess
 	Certificates       []*skupperv2alpha1.Certificate
-	SizingError        error // existing behavior uses default sizing on invalid policy
+	SizingError        error // invalid entries retain default sizing
 }
 
 // Derive is the namespace Site's pure input-to-intent boundary.

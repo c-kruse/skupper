@@ -78,6 +78,9 @@ func (m *Scope) Handle(event watchers.ResourceChange) (err error) {
 	if desired.NetworkError != nil {
 		slog.Warn("Could not read network status", "component", "kube.site.scope", "scope", "Site", "key", event.Key, "error", desired.NetworkError)
 	}
+	if desired.SizingError != nil {
+		slog.Warn("Could not apply all Site sizing settings", "component", "kube.site.scope", "scope", "Site", "key", event.Key, "error", desired.SizingError)
+	}
 	derivationComplete := inputErr == nil
 	var plan sitePlan
 	if derivationComplete {
