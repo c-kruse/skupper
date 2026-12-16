@@ -117,9 +117,6 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 			condition.Err = fmt.Errorf("No active site in namespace")
 		}
 		object.SetConfigured(firstError(condition.Err, configurationErr))
-		if derivationComplete {
-			object.SetSelectedPods(condition.SelectedPods)
-		}
 		record("AttachedConnector", observed, object)
 	}
 	for _, observed := range s.Bindings {

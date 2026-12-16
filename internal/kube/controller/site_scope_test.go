@@ -403,9 +403,7 @@ func TestSiteScopePodEligibility(t *testing.T) {
 		if phase == "control lost" || phase == "retargeted" {
 			assert.DeepEqual(t, actual.Status, current.Status)
 		}
-		if phase == "ready" {
-			assert.DeepEqual(t, actual.Status.SelectedPods, []api.PodDetails{{Name: "ready", UID: "ready", IP: "10.2.0.7"}})
-		}
+		assert.DeepEqual(t, actual.Status.SelectedPods, current.Status.SelectedPods)
 	}
 }
 

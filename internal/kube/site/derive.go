@@ -22,8 +22,7 @@ import (
 
 // BindingObservation supplies status data for use after execution.
 type BindingObservation struct {
-	Err          error
-	SelectedPods []skupperv2alpha1.PodDetails
+	Err error
 }
 
 type RoutingDesired struct {
@@ -455,7 +454,6 @@ func (r *routingDerivation) deriveAttachedConnectors() {
 		default:
 			condition.Err = s.tlsError(definition.Spec.TlsCredentials)
 			selected, err := s.selectPods(definition.Namespace, definition.Spec.Selector, definition.Spec.IncludeNotReadyPods)
-			condition.SelectedPods = selected
 			if err != nil {
 				condition.Err = err
 			} else if len(selected) == 0 && condition.Err == nil {
