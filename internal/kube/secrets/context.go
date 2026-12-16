@@ -49,27 +49,26 @@ type profileContextSet []profileContext
 // New content and legacy contexts without checksums advance the revision.
 func resolveProfileContext(secret *corev1.Secret, contexts profileContextSet, profileName string, ordinal, oldest, prior uint64) (profileContext, error) {
 	var persisted profileContext
-	found := false
+	found, invalid := false, false
 	for _, entry := range contexts {
 		if entry.ProfileName != profileName {
 			continue
 		}
-		if found || entry.OldestValidOrdinal > entry.Ordinal {
-			return profileContext{}, fmt.Errorf("invalid TLS context for profile %s", profileName)
-		}
+		invalid = invalid || found || entry.OldestValidOrdinal > entry.Ordinal
+		ordinal = max(ordinal, entry.Ordinal, entry.OldestValidOrdinal)
+		oldest = max(oldest, entry.OldestValidOrdinal)
 		persisted, found = entry, true
 	}
 	var sum [32]byte
 	updateSecretChecksum(secret, &sum)
 	contentSum := fmt.Sprintf("%x", sum)
-	next := max(ordinal, persisted.Ordinal)
-	if persisted.ContentSHA256 != contentSum || ordinal > persisted.Ordinal {
+	next := max(ordinal, oldest)
+	if invalid || persisted.ContentSHA256 != contentSum || next > persisted.Ordinal {
 		if next == ^uint64(0) {
 			return profileContext{}, fmt.Errorf("TLS revision exhausted for profile %s", profileName)
 		}
 		next++
 	}
-	oldest = max(oldest, persisted.OldestValidOrdinal)
 	if prior <= next {
 		oldest = max(oldest, next-prior)
 	}

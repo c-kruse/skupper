@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -341,27 +342,56 @@ func TestSiteScopeInterruptedTLSRecovery(t *testing.T) {
 	assert.DeepEqual(t, h.config("skupper-router"), before)
 	saved, err = clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
 	assert.NilError(t, err)
-	saved.Annotations["internal.skupper.io/tls-profile-context"] = "{bad"
-	_, err = clients.Kube.CoreV1().Secrets("test").Update(ctx, saved, metav1.UpdateOptions{})
-	assert.NilError(t, err)
-	blocked = true
-	h.restart()
-	assert.ErrorContains(t, h.run(), "interrupted config write")
-	assert.Equal(t, h.config("skupper-router").SslProfiles["credentials-profile"].Ordinal, uint64(9))
-	repaired, err := clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
-	assert.NilError(t, err)
-	assert.Assert(t, repaired.Annotations["internal.skupper.io/tls-profile-context"] != "{bad")
-	assert.DeepEqual(t, repaired.Data, saved.Data)
-	blocked = false
-	h.restart()
-	assert.NilError(t, h.run())
-	for _, name := range []string{"skupper-router", "skupper-router-2"} {
-		assert.Equal(t, h.config(name).SslProfiles["credentials-profile"].Ordinal, uint64(10))
+	var contexts []map[string]interface{}
+	assert.NilError(t, json.Unmarshal([]byte(saved.Annotations["internal.skupper.io/tls-profile-context"]), &contexts))
+	checksum := contexts[0]["contentSHA256"]
+	for _, repair := range []struct {
+		name, annotation string
+		ordinal, oldest  uint64
+	}{
+		{"invalid JSON", "{bad", 10, 8},
+		{"duplicate", fmt.Sprintf(`[{"profileName":"credentials-profile","ordinal":13,"oldestValidOrdinal":12,"contentSHA256":%q},{"profileName":"credentials-profile","ordinal":8,"oldestValidOrdinal":6,"contentSHA256":%q},{"profileName":"unrelated","ordinal":31}]`, checksum, checksum), 14, 12},
+		{"invalid floor", fmt.Sprintf(`[{"profileName":"credentials-profile","ordinal":8,"oldestValidOrdinal":20,"contentSHA256":%q},{"profileName":"unrelated","ordinal":31}]`, checksum), 21, 20},
+	} {
+		t.Run(repair.name, func(t *testing.T) {
+			saved, err := clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
+			assert.NilError(t, err)
+			saved.Annotations["internal.skupper.io/tls-profile-context"] = repair.annotation
+			_, err = clients.Kube.CoreV1().Secrets("test").Update(ctx, saved, metav1.UpdateOptions{})
+			assert.NilError(t, err)
+			before := h.config("skupper-router")
+			blocked = true
+			h.restart()
+			assert.ErrorContains(t, h.run(), "interrupted config write")
+			assert.DeepEqual(t, h.config("skupper-router"), before)
+			repaired, err := clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
+			assert.NilError(t, err)
+			assert.Assert(t, repaired.Annotations["internal.skupper.io/tls-profile-context"] != repair.annotation)
+			assert.DeepEqual(t, repaired.Data, saved.Data)
+			assert.NilError(t, json.Unmarshal([]byte(repaired.Annotations["internal.skupper.io/tls-profile-context"]), &contexts))
+			if repair.name != "invalid JSON" {
+				assert.Equal(t, len(contexts), 2)
+				assert.Assert(t, slices.ContainsFunc(contexts, func(entry map[string]interface{}) bool {
+					return entry["profileName"] == "unrelated" && entry["ordinal"] == float64(31) && len(entry) == 2
+				}))
+			}
+			blocked = false
+			h.restart()
+			assert.NilError(t, h.run())
+			for _, name := range []string{"skupper-router", "skupper-router-2"} {
+				profile := h.config(name).SslProfiles["credentials-profile"]
+				assert.Equal(t, profile.Ordinal, repair.ordinal)
+				assert.Equal(t, profile.OldestValidOrdinal, repair.oldest)
+			}
+			before = h.config("skupper-router")
+			h.restart()
+			assert.NilError(t, h.run())
+			assert.DeepEqual(t, h.config("skupper-router"), before)
+			settled, err := clients.Kube.CoreV1().Secrets("test").Get(ctx, "credentials", metav1.GetOptions{})
+			assert.NilError(t, err)
+			assert.DeepEqual(t, settled, repaired)
+		})
 	}
-	before = h.config("skupper-router")
-	h.restart()
-	assert.NilError(t, h.run())
-	assert.DeepEqual(t, h.config("skupper-router"), before)
 	current, err := clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
 	assert.NilError(t, err)
 	current.Status.Network = nil
