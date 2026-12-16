@@ -75,7 +75,6 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	for _, observed := range s.Connectors {
 		object := observed.DeepCopy()
 		condition := d.Connectors[object.Name]
-		object.Status.SelectedPods = nil
 		object.SetConfigured(firstError(condition.Err, configurationErr))
 		if derivationComplete {
 			object.SetHasMatchingListener(matchingPending == "" && len(counts.listeners[object.Spec.RoutingKey]) != 0)

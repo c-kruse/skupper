@@ -416,7 +416,6 @@ func TestSiteScopePodEligibility(t *testing.T) {
 		if phase == "control lost" || phase == "retargeted" {
 			assert.DeepEqual(t, actual.Status, current.Status)
 		}
-		assert.DeepEqual(t, actual.Status.SelectedPods, current.Status.SelectedPods)
 	}
 }
 
