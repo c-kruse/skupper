@@ -180,10 +180,7 @@ func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, d
 	var endpoints []skupperv2alpha1.Endpoint
 	for _, observed := range s.RouterAccesses {
 		object := observed.DeepCopy()
-		var tlsErr error
-		if name := object.Spec.TlsCredentials; name != "" && s.credentialSecret(name) == nil {
-			tlsErr = fmt.Errorf("TLS credentials secret %q not found", name)
-		}
+		tlsErr := s.tlsError(object.Spec.TlsCredentials)
 		accessErr := d.RouterAccessErrors[object.Name]
 		err := firstError(accessErr, tlsErr, outputErrors["RouterAccess/"+object.Name], outputErrors["SecuredAccess/"+object.Name], outputErrors["SecuredAccess/"+object.Name+"-2"], configurationErr)
 		if derivationComplete && d.Site == nil {

@@ -98,6 +98,8 @@ func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 		if cache.IsStopped() {
 			return s, fmt.Errorf("Site identity inventory stopped")
 		}
+	}
+	for _, cache := range required {
 		if !cache.HasSynced()() {
 			return s, fmt.Errorf("%w: Site identity inventories not synchronized", watchers.ErrObservationPending)
 		}
@@ -169,6 +171,8 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters) 
 		if cache.IsStopped() {
 			return s, fmt.Errorf("Site snapshot inventory stopped")
 		}
+	}
+	for _, cache := range required {
 		if !cache.HasSynced()() {
 			return s, fmt.Errorf("%w: Site snapshot inventories not synchronized", watchers.ErrObservationPending)
 		}

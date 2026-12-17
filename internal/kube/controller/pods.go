@@ -151,11 +151,15 @@ func (c *Controller) snapshotPods(s site.Snapshot) (map[site.PodSubscription][]*
 	c.pods.mu.Lock()
 	defer c.pods.mu.Unlock()
 	result := map[site.PodSubscription][]*corev1.Pod{}
-	for _, query := range site.PodSubscriptions(s) {
+	queries := site.PodSubscriptions(s)
+	for _, query := range queries {
 		observation := c.pods.watches[query]
 		if observation != nil && observation.watcher.IsStopped() {
 			return nil, fmt.Errorf("Pod observation stopped: %s selector %q", query.Namespace, query.Selector)
 		}
+	}
+	for _, query := range queries {
+		observation := c.pods.watches[query]
 		if observation == nil || !observation.watcher.HasSynced()() {
 			return nil, fmt.Errorf("%w: Pod observation not synchronized: %s selector %q", watchers.ErrObservationPending, query.Namespace, query.Selector)
 		}
