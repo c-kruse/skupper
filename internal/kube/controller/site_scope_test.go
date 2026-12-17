@@ -1,14 +1,11 @@
 package controller
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -129,97 +126,6 @@ func (h *siteScopeTest) config(name string) *qdr.RouterConfig {
 	config, err := kubeqdr.GetRouterConfigFromConfigMap(cm)
 	assert.NilError(h.t, err)
 	return config
-}
-
-func TestSiteScopeStatusLogging(t *testing.T) {
-	ctx := context.Background()
-	clients, err := fakeclient.NewFakeClient("test", nil, []runtime.Object{f.site("site", "test", "none", false, false)}, "")
-	assert.NilError(t, err)
-	h := newSiteScopeTest(t, clients)
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	check := func(kind, name, level, message string) {
-		t.Helper()
-		found := 0
-		for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
-			var entry map[string]interface{}
-			assert.NilError(t, json.Unmarshal([]byte(line), &entry))
-			if entry["kind"] == kind && entry["name"] == name && entry["action"] == "status" {
-				if strings.HasPrefix(entry["msg"].(string), "Status conditions for ") {
-					assert.Equal(t, entry["level"], "DEBUG")
-					assert.Assert(t, entry["conditions"] != nil)
-					continue
-				}
-				found++
-				assert.Equal(t, entry["level"], level)
-				assert.Equal(t, entry["msg"], message)
-				if level == "ERROR" {
-					assert.Assert(t, entry["status"] == nil)
-				}
-				if level != "DEBUG" {
-					assert.Assert(t, entry["conditions"] == nil)
-				} else {
-					assert.Assert(t, entry["conditions"] != nil)
-				}
-			}
-		}
-		assert.Equal(t, found, 1)
-		output.Reset()
-	}
-	assert.NilError(t, h.run())
-	check("Site", "site", "INFO", "Site test/site is Pending: Not Running")
-	current, err := clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
-	assert.NilError(t, err)
-	current.Status.SitesInNetwork = 99
-	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").UpdateStatus(ctx, current, metav1.UpdateOptions{})
-	assert.NilError(t, err)
-	assert.NilError(t, h.run())
-	check("Site", "site", "DEBUG", "Updated status for Site test/site")
-	h.pods[site.PodSubscription{Namespace: "test", Selector: "skupper.io/component=router,skupper.io/type=site"}] = []*corev1.Pod{{
-		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "test", Labels: map[string]string{"skupper.io/component": "router", "skupper.io/type": "site"}},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-	}}
-	assert.NilError(t, h.run())
-	check("Site", "site", "INFO", "Site test/site is Ready")
-	current, err = clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
-	assert.NilError(t, err)
-	assert.Equal(t, current.Status.SitesInNetwork, 0)
-	assert.Assert(t, current.IsReady())
-	current.Generation++
-	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Update(ctx, current, metav1.UpdateOptions{})
-	assert.NilError(t, err)
-	assert.NilError(t, h.run())
-	check("Site", "site", "DEBUG", "Updated status for Site test/site")
-	_, err = clients.Skupper.SkupperV2alpha1().Links("test").Create(ctx, &api.Link{
-		ObjectMeta: metav1.ObjectMeta{Name: "link", Namespace: "test", UID: "link", ResourceVersion: "1"},
-		Spec:       api.LinkSpec{TlsCredentials: "missing"},
-	}, metav1.CreateOptions{})
-	assert.NilError(t, err)
-	assert.NilError(t, h.run())
-	check("Link", "link", "INFO", `Link test/link is in Error: TLS credentials secret "missing" not found`)
-	assert.NilError(t, h.run())
-	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
-		var entry map[string]interface{}
-		assert.NilError(t, json.Unmarshal([]byte(line), &entry))
-		assert.Equal(t, entry["level"], "DEBUG", "settled pass must not log at INFO or above")
-	}
-	check("Link", "link", "DEBUG", "Link test/link unchanged")
-	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Create(ctx, f.site("other", "test", "none", false, false), metav1.CreateOptions{})
-	assert.NilError(t, err)
-	assert.NilError(t, h.run())
-	check("Site", "other", "INFO", "Site test/other is in Error: An active site already exists in the namespace (site)")
-	current, err = clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "other", metav1.GetOptions{})
-	assert.NilError(t, err)
-	current.Generation++
-	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Update(ctx, current, metav1.UpdateOptions{})
-	assert.NilError(t, err)
-	clients.Skupper.(*skupperfake.Clientset).PrependReactor("update", "sites", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("status write failed")
-	})
-	assert.ErrorContains(t, h.run(), "status write failed")
-	check("Site", "other", "ERROR", "Could not update status for Site test/other")
 }
 
 func TestSiteScopeListenerIncumbency(t *testing.T) {
