@@ -133,6 +133,8 @@ func (m *Scope) logResults(key, phase string, results []siteActionResult, networ
 		} else if result.err != nil {
 			level = slog.LevelError
 			failed++
+		} else if result.action == "status" && !result.healthChanged {
+			level = slog.LevelDebug
 		}
 		attributes := []any{"kind", result.kind, "namespace", result.namespace, "name", result.name,
 			"action", result.action, "outcome", result.outcome, "duration", result.duration}
@@ -146,7 +148,12 @@ func (m *Scope) logResults(key, phase string, results []siteActionResult, networ
 					conditions = append(conditions, map[string]any{"type": condition.Type, "status": condition.Status,
 						"reason": condition.Reason, "message": condition.Message, "observed_generation": condition.ObservedGeneration})
 				}
-				attributes = append(attributes, "conditions", conditions)
+				if level == slog.LevelDebug {
+					attributes = append(attributes, "conditions", conditions)
+				} else {
+					logger.Debug("Status conditions for "+result.kind+" "+result.namespace+"/"+result.name,
+						append(attributes, "conditions", conditions)...)
+				}
 			}
 		}
 		logger.Log(context.Background(), level, result.logMessage(), attributes...)

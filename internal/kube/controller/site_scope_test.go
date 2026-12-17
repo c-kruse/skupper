@@ -147,11 +147,18 @@ func TestSiteScopeStatusLogging(t *testing.T) {
 			var entry map[string]interface{}
 			assert.NilError(t, json.Unmarshal([]byte(line), &entry))
 			if entry["kind"] == kind && entry["name"] == name && entry["action"] == "status" {
+				if strings.HasPrefix(entry["msg"].(string), "Status conditions for ") {
+					assert.Equal(t, entry["level"], "DEBUG")
+					assert.Assert(t, entry["conditions"] != nil)
+					continue
+				}
 				found++
 				assert.Equal(t, entry["level"], level)
 				assert.Equal(t, entry["msg"], message)
 				if level == "ERROR" {
 					assert.Assert(t, entry["status"] == nil)
+				}
+				if level != "DEBUG" {
 					assert.Assert(t, entry["conditions"] == nil)
 				} else {
 					assert.Assert(t, entry["conditions"] != nil)
@@ -169,7 +176,7 @@ func TestSiteScopeStatusLogging(t *testing.T) {
 	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").UpdateStatus(ctx, current, metav1.UpdateOptions{})
 	assert.NilError(t, err)
 	assert.NilError(t, h.run())
-	check("Site", "site", "INFO", "Updated status for Site test/site")
+	check("Site", "site", "DEBUG", "Updated status for Site test/site")
 	h.pods[site.PodSubscription{Namespace: "test", Selector: "skupper.io/component=router,skupper.io/type=site"}] = []*corev1.Pod{{
 		ObjectMeta: metav1.ObjectMeta{Name: "router", Namespace: "test", Labels: map[string]string{"skupper.io/component": "router", "skupper.io/type": "site"}},
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
@@ -184,7 +191,7 @@ func TestSiteScopeStatusLogging(t *testing.T) {
 	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Update(ctx, current, metav1.UpdateOptions{})
 	assert.NilError(t, err)
 	assert.NilError(t, h.run())
-	check("Site", "site", "INFO", "Updated status for Site test/site")
+	check("Site", "site", "DEBUG", "Updated status for Site test/site")
 	_, err = clients.Skupper.SkupperV2alpha1().Links("test").Create(ctx, &api.Link{
 		ObjectMeta: metav1.ObjectMeta{Name: "link", Namespace: "test", UID: "link", ResourceVersion: "1"},
 		Spec:       api.LinkSpec{TlsCredentials: "missing"},
