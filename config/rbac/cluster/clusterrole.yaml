@@ -127,6 +127,7 @@ rules:
       - list
       - watch
       - create
+      - update
       - delete
       - patch
   - apiGroups:
