@@ -26,26 +26,25 @@ import (
 )
 
 type Controller struct {
-	self                    skupperv2alpha1.Controller
-	eventProcessor          *watchers.EventProcessor
-	stopCh                  <-chan struct{}
-	siteScope               *site.Scope
-	siteCaches              *site.ScopeCaches
-	pods                    podObservations
-	multiKeyListenerWatcher *watchers.MultiKeyListenerWatcher
-	startGrantServer        func()
-	accessMgr               *securedaccess.SecuredAccessManager
-	accessCaches            *securedaccess.ResourceCaches
-	certificateWatcher      *watchers.CertificateWatcher
-	certMgr                 *certificates.CertificateManagerImpl
-	siteSizing              *sizing.Registry
-	siteSizingWatcher       *watchers.ConfigMapWatcher
-	labelling               *labels.LabelsAndAnnotations
-	labellingWatcher        *watchers.ConfigMapWatcher
-	namespaces              *NamespaceConfig
-	log                     *slog.Logger
-	disableSecContext       bool
-	configWriter            kubeqdr.ConfigMapWriter
+	self               skupperv2alpha1.Controller
+	eventProcessor     *watchers.EventProcessor
+	stopCh             <-chan struct{}
+	siteScope          *site.Scope
+	siteCaches         *site.ScopeCaches
+	pods               podObservations
+	startGrantServer   func()
+	accessMgr          *securedaccess.SecuredAccessManager
+	accessCaches       *securedaccess.ResourceCaches
+	certificateWatcher *watchers.CertificateWatcher
+	certMgr            *certificates.CertificateManagerImpl
+	siteSizing         *sizing.Registry
+	siteSizingWatcher  *watchers.ConfigMapWatcher
+	labelling          *labels.LabelsAndAnnotations
+	labellingWatcher   *watchers.ConfigMapWatcher
+	namespaces         *NamespaceConfig
+	log                *slog.Logger
+	disableSecContext  bool
+	configWriter       kubeqdr.ConfigMapWriter
 }
 
 func NewController(cli internalclient.Clients, config *Config, options ...watchers.EventProcessorCustomizer) (*Controller, error) {
@@ -194,8 +193,4 @@ func (c *Controller) generateLinkConfig(namespace, name, subject string, writer 
 		return err
 	}
 	return token.Write(writer)
-}
-
-func filter[V any](controller *Controller, handler func(string, V) error) func(string, V) error {
-	return watchers.FilterByNamespace(controller.IsControlled, handler)
 }

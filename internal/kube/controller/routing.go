@@ -29,7 +29,6 @@ func (c *Controller) registerRouting(config *Config) {
 	s.Sites = p.WatchSites(namespace, routeSite[*skupperv2alpha1.Site](c))
 	s.Listeners = p.WatchListeners(namespace, routeSite[*skupperv2alpha1.Listener](c))
 	s.MultiKeyListeners = p.WatchMultiKeyListeners(namespace, routeSite[*skupperv2alpha1.MultiKeyListener](c))
-	c.multiKeyListenerWatcher = s.MultiKeyListeners
 	s.Connectors = p.WatchConnectors(namespace, routeSite[*skupperv2alpha1.Connector](c))
 	s.RouterAccesses = p.WatchRouterAccesses(namespace, routeSite[*skupperv2alpha1.RouterAccess](c))
 	s.Attached = p.WatchAttachedConnectors(namespace, func(string, *skupperv2alpha1.AttachedConnector) error {

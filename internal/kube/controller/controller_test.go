@@ -2171,7 +2171,6 @@ func TestMultiKeyListenerCRDNotInstalled(t *testing.T) {
 
 	controller, err := NewController(clients, config)
 	assert.Assert(t, err)
-	assert.Assert(t, controller.multiKeyListenerWatcher == nil)
 
 	stopCh := make(chan struct{})
 	defer close(stopCh)

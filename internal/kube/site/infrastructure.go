@@ -104,7 +104,7 @@ func Derive(s Snapshot) (Desired, error) {
 		size, d.SizingError = s.Sizing.GetSizing(d.Site)
 	}
 	for _, group := range d.Groups {
-		objects, err := resources.Derive(d.Site, group, size, nil, s.DisableSecurityContext, s.RouterImage, s.AdaptorImage)
+		objects, err := resources.Derive(d.Site, group, size, s.DisableSecurityContext, s.RouterImage, s.AdaptorImage)
 		if err != nil {
 			return d, err
 		}

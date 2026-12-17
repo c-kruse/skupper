@@ -8,9 +8,7 @@ import (
 	"strconv"
 
 	k8sresource "k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/yaml"
 
 	skuppertypes "github.com/skupperproject/skupper/api/types"
 	"github.com/skupperproject/skupper/internal/kube/resource"
@@ -24,24 +22,17 @@ var routerDeploymentTemplate string
 //go:embed skupper-router-local-service.yaml
 var routerLocalServiceTemplate string
 
-type Labelling interface {
-	SetLabels(namespace string, name string, kind string, labels map[string]string) bool
-	SetAnnotations(namespace string, name string, kind string, annotations map[string]string) bool
-	SetObjectMetadata(namespace string, name string, kind string, meta *metav1.ObjectMeta) bool
-	SetPodObjectMetadata(namespace string, name string, kind string, meta *metav1.ObjectMeta) bool
-}
-
-func resourceTemplates(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) []resource.Template {
+func resourceTemplates(site *skupperv2alpha1.Site, group string, size sizing.Sizing, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) []resource.Template {
 	templates := []resource.Template{
 		{
 			Name:       "deployment",
 			Template:   routerDeploymentTemplate,
-			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router", "Deployment"),
+			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage),
 		},
 		{
 			Name:       "localService",
 			Template:   routerLocalServiceTemplate,
-			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage).setLabelsAndAnnotations(labelling, site.Namespace, "skupper-router-local", "Service"),
+			Parameters: getCoreParams(site, group, size, disableSecCtx, routerImage, adaptorImage),
 		},
 	}
 	return templates
@@ -57,85 +48,8 @@ type CoreParams struct {
 	RouterImage        skuppertypes.ImageDetails
 	AdaptorImage       skuppertypes.ImageDetails
 	Sizing             sizing.Sizing
-	Labels             map[string]string
-	Annotations        map[string]string
-	PodLabels          map[string]string
-	PodAnnotations     map[string]string
 	EnableAntiAffinity bool
 	DisableSecCtx      bool
-}
-
-func (p *CoreParams) setLabelsAndAnnotations(labelling Labelling, namespace string, name string, kind string) *CoreParams {
-	if labelling == nil {
-		return p
-	}
-	p.Labels = map[string]string{}
-	p.Annotations = map[string]string{}
-	meta := &metav1.ObjectMeta{
-		Labels:      p.Labels,
-		Annotations: p.Annotations,
-	}
-	labelling.SetObjectMetadata(namespace, name, kind, meta)
-	quoteValues(p.Labels)
-	quoteValues(p.Annotations)
-	if kind == "Deployment" {
-		p.PodLabels = map[string]string{}
-		p.PodAnnotations = map[string]string{}
-		podMeta := &metav1.ObjectMeta{
-			Labels:      p.PodLabels,
-			Annotations: p.PodAnnotations,
-		}
-		labelling.SetPodObjectMetadata(namespace, name, kind, podMeta)
-		quoteValues(p.PodLabels)
-		quoteValues(p.PodAnnotations)
-	}
-	return p
-}
-
-func quoteValues(items map[string]string) {
-	for key, value := range items {
-		items[key] = quoted(value)
-	}
-}
-
-func quoted(in string) string {
-	if numeric(in) || boolean(in) {
-		return "\"" + in + "\""
-	}
-	if needsBlockQuote(in) {
-		return "|\n      " + in
-	}
-	return in
-}
-
-func numeric(s string) bool {
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
-}
-
-func boolean(s string) bool {
-	_, err := strconv.ParseBool(s)
-	return err == nil
-}
-
-func needsBlockQuote(s string) bool {
-	// is there a better way to test if block quoting is required?
-	test := "x: " + s
-	o := map[string]string{}
-	err := yaml.Unmarshal([]byte(test), &o)
-	if err != nil {
-		return true
-	}
-	return false
-}
-
-type Resources struct {
-	Requests map[string]string
-	Limits   map[string]string
-}
-
-func (r Resources) NotEmpty() bool {
-	return len(r.Requests) > 0 || len(r.Limits) > 0
 }
 
 func configDigest(config *skupperv2alpha1.SiteSpec) string {
@@ -169,14 +83,13 @@ func getCoreParams(site *skupperv2alpha1.Site, group string, size sizing.Sizing,
 		RouterImage:        routerImage,
 		AdaptorImage:       adaptorImage,
 		Sizing:             size,
-		Labels:             map[string]string{},
 		EnableAntiAffinity: enableAntiAffinity(site),
 		DisableSecCtx:      disableSecCtx,
 	}
 }
 
 // Derive renders Kubernetes infrastructure from Site settings and policy.
-func Derive(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labelling Labelling, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) ([]*unstructured.Unstructured, error) {
+func Derive(site *skupperv2alpha1.Site, group string, size sizing.Sizing, disableSecCtx bool, routerImage, adaptorImage skuppertypes.ImageDetails) ([]*unstructured.Unstructured, error) {
 	// Match API quantity formatting so equivalent values such as 0.6 and 600m share receipts.
 	for _, resources := range []*sizing.ContainerResources{&size.Router, &size.Adaptor} {
 		resources.Requests, resources.Limits = maps.Clone(resources.Requests), maps.Clone(resources.Limits)
@@ -191,7 +104,7 @@ func Derive(site *skupperv2alpha1.Site, group string, size sizing.Sizing, labell
 		}
 	}
 	var result []*unstructured.Unstructured
-	for _, template := range resourceTemplates(site, group, size, labelling, disableSecCtx, routerImage, adaptorImage) {
+	for _, template := range resourceTemplates(site, group, size, disableSecCtx, routerImage, adaptorImage) {
 		object, err := template.Render()
 		if err != nil {
 			return nil, err
