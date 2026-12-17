@@ -385,10 +385,5 @@ func (m *Scope) cleanup(ctx context.Context, p sitePlan) ([]siteActionResult, er
 			return m.Clients.GetSkupperClient().SkupperV2alpha1().SecuredAccesses(object.Namespace).Delete(ctx, object.Name, options)
 		})
 	}
-	for _, object := range p.deleteRouterAccesses {
-		remove("RouterAccess", object, func(options metav1.DeleteOptions) error {
-			return m.Clients.GetSkupperClient().SkupperV2alpha1().RouterAccesses(object.Namespace).Delete(ctx, object.Name, options)
-		})
-	}
 	return results, cleanupErr
 }

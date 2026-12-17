@@ -128,6 +128,25 @@ func (h *siteScopeTest) config(name string) *qdr.RouterConfig {
 	return config
 }
 
+func TestSiteScopeDefinitionOnlyFanout(t *testing.T) {
+	clients, err := fakeclient.NewFakeClient("test", nil, []runtime.Object{f.listener("listener", "test", "frontend", 8080)}, "")
+	assert.NilError(t, err)
+	h := newSiteScopeTest(t, clients)
+	for _, observe := range h.observe {
+		observe()
+	}
+	processor := watchers.NewEventProcessor("test", clients)
+	t.Cleanup(processor.Stop)
+	namespaces := newNamespaceConfig("controller", false, nil)
+	namespaces.watcher = h.scope.Caches.ConfigMaps[0]
+	c := &Controller{siteScope: h.scope, siteCaches: h.scope.Caches, eventProcessor: processor, namespaces: namespaces}
+	c.enqueueAllSites()
+	processor.TestProcessAll()
+	current, err := clients.Skupper.SkupperV2alpha1().Listeners("test").Get(context.Background(), "listener", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Equal(t, current.Status.Message, "No active site in namespace")
+}
+
 func TestSiteScopeListenerIncumbency(t *testing.T) {
 	for _, incumbentMulti := range []bool{false, true} {
 		for _, contenderMulti := range []bool{false, true} {
@@ -406,14 +425,17 @@ func TestSiteScopePodEligibility(t *testing.T) {
 	deleting.DeletionTimestamp = &when
 	pending.Name, pending.UID, pending.Status.Phase = "pending", "pending", corev1.PodPending
 	h.pods[site.PodSubscription{Namespace: "source", Selector: "app=backend"}] = []*corev1.Pod{unready, deleting, pending, ready}
+	h.pods[site.PodSubscription{Namespace: "source"}] = []*corev1.Pod{ready}
 	skupper := clients.Skupper.SkupperV2alpha1()
-	for _, phase := range []string{"ready", "include unready", "selector changed", "control lost", "retargeted"} {
+	for _, phase := range []string{"ready", "include unready", "empty selector", "selector changed", "control lost", "retargeted"} {
 		current, err := skupper.AttachedConnectors("source").Get(ctx, "remote", metav1.GetOptions{})
 		assert.NilError(t, err)
 		current.Spec.IncludeNotReadyPods = true
 		switch phase {
 		case "ready":
 			current.Spec.IncludeNotReadyPods = false
+		case "empty selector":
+			current.Spec.Selector = ""
 		case "selector changed":
 			current.Spec.Selector = "app=other"
 		case "control lost":
@@ -430,6 +452,10 @@ func TestSiteScopePodEligibility(t *testing.T) {
 		assert.Equal(t, len(h.config("skupper-router").Bridges.TcpConnectors), want, phase)
 		actual, err := skupper.AttachedConnectors("source").Get(ctx, "remote", metav1.GetOptions{})
 		assert.NilError(t, err)
+		if phase == "empty selector" {
+			assert.Assert(t, meta.IsStatusConditionFalse(actual.Status.Conditions, api.CONDITION_TYPE_CONFIGURED))
+			assert.Equal(t, actual.Status.Message, "AttachedConnector must define a non-empty spec.selector")
+		}
 		if phase == "control lost" || phase == "retargeted" {
 			assert.DeepEqual(t, actual.Status, current.Status)
 		}
@@ -502,6 +528,25 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 	sa, _, err := unstructured.NestedString(deployment.Object, "spec", "template", "spec", "serviceAccount")
 	assert.NilError(t, err)
 	assert.Equal(t, sa, "external-sa")
+	current, err = clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
+	assert.NilError(t, err)
+	current.Spec.Settings = map[string]string{"router-logging": "debug"}
+	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Update(ctx, current, metav1.UpdateOptions{})
+	assert.NilError(t, err)
+	assert.NilError(t, h.run())
+	after, err := deployments.Get(ctx, "skupper-router", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.DeepEqual(t, after.Object, deployment.Object)
+	accesses := clients.Skupper.SkupperV2alpha1().RouterAccesses("test")
+	access, err := accesses.Get(ctx, "skupper-router", metav1.GetOptions{})
+	assert.NilError(t, err)
+	access.OwnerReferences[0].UID = "deleted-site"
+	_, err = accesses.Update(ctx, access, metav1.UpdateOptions{})
+	assert.NilError(t, err)
+	assert.ErrorContains(t, h.run(), "name is occupied")
+	retained, err := accesses.Get(ctx, "skupper-router", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.DeepEqual(t, retained.OwnerReferences, access.OwnerReferences)
 }
 
 func TestSiteScopeDurableOwner(t *testing.T) {

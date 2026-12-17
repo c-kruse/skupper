@@ -26,20 +26,19 @@ type nativeOperation struct {
 }
 
 type sitePlan struct {
-	desired              Desired
-	native               []nativeOperation
-	routerAccess         *skupperv2alpha1.RouterAccess
-	accesses             []*skupperv2alpha1.SecuredAccess
-	certificates         []*skupperv2alpha1.Certificate
-	tlsSecrets           []*corev1.Secret
-	configMaps           []*corev1.ConfigMap
-	recreateNative       []*unstructured.Unstructured
-	deleteNative         []*unstructured.Unstructured
-	deleteServices       []*corev1.Service
-	deleteConfigMaps     []*corev1.ConfigMap
-	deleteAccesses       []*skupperv2alpha1.SecuredAccess
-	deleteRouterAccesses []*skupperv2alpha1.RouterAccess
-	failures             []siteActionResult
+	desired          Desired
+	native           []nativeOperation
+	routerAccess     *skupperv2alpha1.RouterAccess
+	accesses         []*skupperv2alpha1.SecuredAccess
+	certificates     []*skupperv2alpha1.Certificate
+	tlsSecrets       []*corev1.Secret
+	configMaps       []*corev1.ConfigMap
+	recreateNative   []*unstructured.Unstructured
+	deleteNative     []*unstructured.Unstructured
+	deleteServices   []*corev1.Service
+	deleteConfigMaps []*corev1.ConfigMap
+	deleteAccesses   []*skupperv2alpha1.SecuredAccess
+	failures         []siteActionResult
 }
 
 func (p *sitePlan) fail(kind, name string, err error) {
@@ -276,19 +275,6 @@ func (p *sitePlan) planRouterConfigs(s Snapshot, writer kubeqdr.ConfigMapWriter)
 }
 
 func (p *sitePlan) planCleanup(s Snapshot) {
-	live := map[string]bool{}
-	for _, definition := range s.Sites {
-		if definition.DeletionTimestamp == nil {
-			live[string(definition.UID)] = true
-		}
-	}
-	retired := func(object metav1.Object) bool {
-		ref, ok := soleSiteOwner(object)
-		return ok && !live[string(ref.UID)]
-	}
-	currentOrRetired := func(object metav1.Object) bool {
-		return ownedBySite(object, p.desired.Site) || retired(object)
-	}
 	nativeNames := map[string]bool{}
 	serviceNames := map[string]bool{}
 	for _, object := range p.desired.Native {
@@ -300,43 +286,30 @@ func (p *sitePlan) planCleanup(s Snapshot) {
 	for _, gvr := range siteNativeResources {
 		for _, name := range slices.Sorted(maps.Keys(s.Native[gvr])) {
 			object := s.Native[gvr][name]
-			if !currentOrRetired(object) || nativeNames[object.GetKind()+"/"+name] {
+			if !ownedBySite(object, p.desired.Site) || nativeNames[object.GetKind()+"/"+name] {
 				continue
 			}
 			if object.GetKind() == "Deployment" {
 				if name == "skupper-router" || name == "skupper-router-2" {
 					p.deleteNative = append(p.deleteNative, object.DeepCopy())
 				}
-			} else if name == "skupper-router" && retired(object) {
-				// Changing to a custom service account does not delete the
-				// optional legacy RBAC/SA while its Site remains alive.
-				p.deleteNative = append(p.deleteNative, object.DeepCopy())
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Services)) {
 		service := s.Services[name]
-		if serviceNames[name] || !currentOrRetired(service) {
+		if serviceNames[name] || !ownedBySite(service, p.desired.Site) {
 			continue
 		}
-		if name == "skupper-router-local" {
-			if retired(service) && service.Spec.Selector["skupper.io/component"] == "router" {
-				p.deleteServices = append(p.deleteServices, service.DeepCopy())
-			}
-		} else if isListenerService(service) {
+		if isListenerService(service) {
 			p.deleteServices = append(p.deleteServices, service.DeepCopy())
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.ConfigMaps)) {
 		cm := s.ConfigMaps[name]
 		_, marked := cm.Labels["internal.skupper.io/router-config"]
-		if marked && currentOrRetired(cm) && p.desired.Configs[name] == nil {
+		if marked && ownedBySite(cm, p.desired.Site) && p.desired.Configs[name] == nil {
 			p.deleteConfigMaps = append(p.deleteConfigMaps, cm.DeepCopy())
-		}
-	}
-	for _, access := range s.RouterAccesses {
-		if access.Name == "skupper-router" && retired(access) {
-			p.deleteRouterAccesses = append(p.deleteRouterAccesses, access.DeepCopy())
 		}
 	}
 	accessNames := map[string]bool{}
@@ -362,7 +335,7 @@ func (p *sitePlan) planCleanup(s Snapshot) {
 		}
 		// Cache absence cannot prove owner deletion. Kubernetes GC retires
 		// absent authors; only an observed author can retire its HA output.
-		if stillExists && p.desired.Site != nil {
+		if stillExists {
 			p.deleteAccesses = append(p.deleteAccesses, access.DeepCopy())
 		}
 	}

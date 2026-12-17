@@ -64,9 +64,6 @@ func configDigest(config *skupperv2alpha1.SiteSpec) string {
 		if dcc := config.GetRouterDataConnectionCount(); dcc != "" {
 			h.Write([]byte(dcc))
 		}
-		if logging := config.GetRouterLogging(); logging != "" {
-			h.Write([]byte(logging))
-		}
 		return fmt.Sprintf("%x", h.Sum(nil))
 	}
 	return ""

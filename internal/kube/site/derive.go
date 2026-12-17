@@ -451,6 +451,9 @@ func (r *routingDerivation) deriveAttachedConnectors() {
 			condition.Err = fmt.Errorf("No matching AttachedConnectorBinding in site namespace")
 		case binding.Spec.ConnectorNamespace != definition.Namespace:
 			condition.Err = fmt.Errorf("AttachedConnectorBinding %s/%s does not allow AttachedConnector in %s (only %s)", binding.Namespace, binding.Name, definition.Namespace, binding.Spec.ConnectorNamespace)
+		case strings.TrimSpace(definition.Spec.Selector) == "":
+			condition.Err = fmt.Errorf("AttachedConnector must define a non-empty spec.selector")
+			d.Bindings[binding.Name] = condition
 		default:
 			condition.Err = s.tlsError(definition.Spec.TlsCredentials)
 			selected, err := s.selectPods(definition.Namespace, definition.Spec.Selector, definition.Spec.IncludeNotReadyPods)

@@ -205,6 +205,29 @@ func (c *Controller) enqueueAllSites() {
 	for _, o := range s.Sites.List() {
 		namespaces[o.Namespace] = true
 	}
+	for _, o := range s.Listeners.List() {
+		namespaces[o.Namespace] = true
+	}
+	if s.MultiKeyListeners != nil {
+		for _, o := range s.MultiKeyListeners.List() {
+			namespaces[o.Namespace] = true
+		}
+	}
+	for _, o := range s.Connectors.List() {
+		namespaces[o.Namespace] = true
+	}
+	for _, o := range s.Links.List() {
+		namespaces[o.Namespace] = true
+	}
+	for _, o := range s.RouterAccesses.List() {
+		namespaces[o.Namespace] = true
+	}
+	for _, o := range s.Bindings.List() {
+		namespaces[o.Namespace] = true
+	}
+	for _, o := range s.Tokens.List() {
+		namespaces[o.Namespace] = true
+	}
 	for _, o := range s.Attached.List() {
 		namespaces[o.Spec.SiteNamespace] = true
 	}

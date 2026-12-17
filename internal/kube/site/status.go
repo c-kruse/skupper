@@ -104,6 +104,11 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 				object.Status.StatusType, object.Status.Message = state.Reason, state.Message
 			}
 		}
+		ready := skupperv2alpha1.ConditionState{Status: metav1.ConditionFalse, Reason: object.Status.StatusType, Message: object.Status.Message}
+		if object.Status.StatusType == skupperv2alpha1.StatusReady {
+			ready.Status = metav1.ConditionTrue
+		}
+		object.Status.SetCondition(skupperv2alpha1.CONDITION_TYPE_READY, ready, object.Generation)
 		record("MultiKeyListener", observed, object)
 	}
 	for _, observed := range s.Attached {

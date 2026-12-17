@@ -611,7 +611,8 @@ func TestRoutingMatchingRequiresReadyRouter(t *testing.T) {
 				if condition == nil || meta.IsStatusConditionTrue(status.conditions, status.condition) != matched || !meta.IsStatusConditionTrue(status.conditions, skupperv2alpha1.CONDITION_TYPE_CONFIGURED) || (message != "" && condition.Message != message) {
 					return false
 				}
-				if status.condition != skupperv2alpha1.CONDITION_TYPE_OPERATIONAL && meta.IsStatusConditionTrue(status.conditions, skupperv2alpha1.CONDITION_TYPE_READY) != matched {
+				ready := meta.FindStatusCondition(status.conditions, skupperv2alpha1.CONDITION_TYPE_READY)
+				if ready == nil || (ready.Status == metav1.ConditionTrue) != matched || ready.Reason != condition.Reason || ready.Message != condition.Message {
 					return false
 				}
 			}

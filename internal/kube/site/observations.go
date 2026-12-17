@@ -24,7 +24,7 @@ func PodSubscriptions(s Snapshot) []PodSubscription {
 	queries := map[PodSubscription]bool{}
 	add := func(namespace, selector string) {
 		parsed, err := kubelabels.Parse(selector)
-		if err == nil {
+		if err == nil && !parsed.Empty() {
 			queries[PodSubscription{Namespace: namespace, Selector: parsed.String()}] = true
 		}
 	}
