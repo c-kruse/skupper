@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -18,7 +17,6 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	testing "k8s.io/client-go/testing"
-	"k8s.io/utils/ptr"
 )
 
 // Share Service values between typed and dynamic clients and seed identities.
@@ -83,32 +81,11 @@ func prepareSiteFake(clients internalclient.Clients) {
 		switch a := action.(type) {
 		case testing.PatchAction:
 			if a.GetPatchType() == types.ApplyPatchType {
-				// Supply the PatchOptions discarded by the dynamic fake.
-				opts := metav1.PatchOptions{FieldManager: "skupper-controller", Force: ptr.To(true)}
-				// Suppress watch feedback for equal applies to match API server behavior.
-				observed, err := kube.Tracker().Get(a.GetResource(), a.GetNamespace(), a.GetName())
-				if apierrors.IsNotFound(err) {
-					object := &corev1.Service{}
-					if err := kubejson.Unmarshal(a.GetPatch(), object); err != nil {
-						return true, nil, err
-					}
-					created, err := kube.Invokes(testing.NewCreateActionWithOptions(a.GetResource(), a.GetNamespace(), object, metav1.CreateOptions{FieldManager: opts.FieldManager}), object)
-					return serviceResult(created, err)
-				}
-				if err == nil {
-					actual, err := runtime.DefaultUnstructuredConverter.ToUnstructured(observed)
-					if err != nil {
-						return true, nil, err
-					}
-					var wanted map[string]interface{}
-					if err := kubejson.Unmarshal(a.GetPatch(), &wanted); err != nil {
-						return true, nil, err
-					}
-					if match(wanted, actual) == nil {
-						return serviceResult(observed, nil)
-					}
-				}
-				action = testing.NewPatchActionWithOptions(a.GetResource(), a.GetNamespace(), a.GetName(), a.GetPatchType(), a.GetPatch(), opts)
+				_, object, err := mergeFakeApply(func(action testing.Action) (bool, runtime.Object, error) {
+					object, err := kube.Invokes(action, &corev1.Service{})
+					return true, object, err
+				}, a, &corev1.Service{})
+				return serviceResult(object, err)
 			}
 		case testing.CreateAction:
 			o := &corev1.Service{}
@@ -130,4 +107,38 @@ func prepareSiteFake(clients internalclient.Clients) {
 		stream, err := kube.InvokesWatch(action)
 		return true, stream, err
 	})
+}
+
+// Scope tests merge authored values; SSA semantics are tested against envtest.
+func mergeFakeApply(react testing.ReactionFunc, action testing.PatchAction, object runtime.Object) (bool, runtime.Object, error) {
+	resource, namespace, name := action.GetResource(), action.GetNamespace(), action.GetName()
+	_, observed, err := react(testing.NewGetAction(resource, namespace, name))
+	if apierrors.IsNotFound(err) {
+		if err := kubejson.Unmarshal(action.GetPatch(), object); err != nil {
+			return true, nil, err
+		}
+		metadata, err := meta.Accessor(object)
+		if err != nil {
+			return true, nil, err
+		}
+		metadata.SetNamespace(namespace)
+		metadata.SetUID(types.UID(uuid.NewString()))
+		metadata.SetResourceVersion("1")
+		return react(testing.NewCreateAction(resource, namespace, object))
+	}
+	if err != nil {
+		return true, nil, err
+	}
+	actual, err := runtime.DefaultUnstructuredConverter.ToUnstructured(observed)
+	if err != nil {
+		return true, nil, err
+	}
+	var wanted map[string]interface{}
+	if err := kubejson.Unmarshal(action.GetPatch(), &wanted); err != nil {
+		return true, nil, err
+	}
+	if match(wanted, actual) == nil {
+		return true, observed, nil
+	}
+	return react(testing.NewPatchAction(resource, namespace, name, types.MergePatchType, action.GetPatch()))
 }

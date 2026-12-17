@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	kubejson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/rand"
 	discoveryfake "k8s.io/client-go/discovery/fake"
 	fakedynamic "k8s.io/client-go/dynamic/fake"
@@ -1160,43 +1159,7 @@ func enableSSA(clients internalclient.Clients) bool {
 				if pa.GetPatchType() != types.ApplyPatchType || pa.GetResource().Resource == "services" {
 					return false, nil, nil
 				}
-				// Approximate SSA with value merging in the fake tracker.
-				rfunc := k8stesting.ObjectReaction(fc.Tracker())
-				_, obj, err := rfunc(
-					k8stesting.NewGetAction(pa.GetResource(), pa.GetNamespace(), pa.GetName()),
-				)
-				if errors.IsNotFound(err) {
-					var object unstructured.Unstructured
-					if err := kubejson.Unmarshal(pa.GetPatch(), &object.Object); err != nil {
-						return true, nil, err
-					}
-					object.SetNamespace(pa.GetNamespace())
-					object.SetUID(types.UID(uuid.NewString()))
-					object.SetResourceVersion("1")
-					return rfunc(k8stesting.NewCreateAction(pa.GetResource(), pa.GetNamespace(), &object))
-				}
-				if err != nil {
-					return true, nil, err
-				}
-				actual, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
-				if err != nil {
-					return true, nil, err
-				}
-				var wanted map[string]interface{}
-				// Match the tracker's unstructured integer representation; the
-				// standard decoder's float64 values cause endless watch feedback.
-				if err := kubejson.Unmarshal(pa.GetPatch(), &wanted); err != nil {
-					return true, nil, err
-				}
-				if match(wanted, actual) == nil {
-					return true, obj, nil
-				}
-				return rfunc(k8stesting.NewPatchAction(
-					pa.GetResource(),
-					pa.GetNamespace(),
-					pa.GetName(),
-					types.MergePatchType,
-					pa.GetPatch()))
+				return mergeFakeApply(k8stesting.ObjectReaction(fc.Tracker()), pa, &unstructured.Unstructured{})
 			},
 		)
 		return true
