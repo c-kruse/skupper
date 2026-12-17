@@ -17,7 +17,8 @@ type siteActionResult struct {
 	kind, namespace, name, action string
 	outcome                       string
 	duration                      time.Duration
-	conditions                    []metav1.Condition
+	status                        *skupperv2alpha1.Status
+	healthChanged                 bool
 	err                           error
 }
 

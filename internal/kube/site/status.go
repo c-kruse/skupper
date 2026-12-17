@@ -287,12 +287,12 @@ func (m *Scope) persistStatus(ctx context.Context, namespace string, update site
 			result.outcome = "failed"
 		}
 	}()
-	previous, _, err := siteStatus(update.before)
+	previous, previousHealth, err := siteStatus(update.before)
 	if err != nil {
 		result.err = err
 		return
 	}
-	status, conditions, err := siteStatus(update.after)
+	status, health, err := siteStatus(update.after)
 	if err != nil {
 		result.err = err
 		return
@@ -318,13 +318,22 @@ func (m *Scope) persistStatus(ctx context.Context, namespace string, update site
 			var confirmed runtime.Object
 			confirmed, err = m.writeStatus(ctx, update.after)
 			if err == nil {
-				_, conditions, err = siteStatus(confirmed)
+				_, health, err = siteStatus(confirmed)
 			}
 		}
 	}
 	result.err = err
 	if err == nil {
-		result.conditions = conditions
+		result.status = health
+		result.healthChanged = previousHealth.StatusType != health.StatusType ||
+			previousHealth.Message != health.Message || len(previousHealth.Conditions) != len(health.Conditions)
+		for _, condition := range health.Conditions {
+			before := meta.FindStatusCondition(previousHealth.Conditions, condition.Type)
+			if before == nil || before.Status != condition.Status || before.Reason != condition.Reason || before.Message != condition.Message {
+				result.healthChanged = true
+				break
+			}
+		}
 	}
 	return
 }
@@ -348,27 +357,27 @@ func setMatchingPending(status *skupperv2alpha1.Status, generation int64, messag
 	status.StatusType, status.Message = state.Reason, state.Message
 }
 
-// siteStatus returns borrowed status and conditions for read-only comparison.
-func siteStatus(object runtime.Object) (any, []metav1.Condition, error) {
+// siteStatus returns full and aggregate status for read-only comparison.
+func siteStatus(object runtime.Object) (any, *skupperv2alpha1.Status, error) {
 	switch o := object.(type) {
 	case *skupperv2alpha1.Site:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.Listener:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.MultiKeyListener:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &skupperv2alpha1.Status{Conditions: o.Status.Conditions, StatusType: o.Status.StatusType, Message: o.Status.Message}, nil
 	case *skupperv2alpha1.Connector:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.AttachedConnector:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.AttachedConnectorBinding:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.Link:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.RouterAccess:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	case *skupperv2alpha1.AccessToken:
-		return &o.Status, o.Status.Conditions, nil
+		return &o.Status, &o.Status.Status, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported Site status object %T", object)
 	}

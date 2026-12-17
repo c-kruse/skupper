@@ -133,18 +133,31 @@ func (m *Scope) logResults(key, phase string, results []siteActionResult, networ
 		} else if result.err != nil {
 			level = slog.LevelError
 			failed++
+		} else if result.action == "status" {
+			if !result.healthChanged {
+				level = slog.LevelDebug
+			} else if result.status.StatusType == skupperv2alpha1.StatusError {
+				level = slog.LevelError
+			}
 		}
 		attributes := []any{"kind", result.kind, "namespace", result.namespace, "name", result.name,
 			"action", result.action, "outcome", result.outcome, "duration", result.duration}
 		if result.err != nil {
 			attributes = append(attributes, "error", result.err)
 		} else if result.action == "status" {
-			conditions := make([]map[string]any, 0, len(result.conditions))
-			for _, condition := range result.conditions {
-				conditions = append(conditions, map[string]any{"type": condition.Type, "status": condition.Status,
-					"reason": condition.Reason, "message": condition.Message, "observed_generation": condition.ObservedGeneration})
+			attributes = append(attributes, "status", result.status.StatusType, "message", result.status.Message)
+			if logger.Enabled(context.Background(), slog.LevelDebug) {
+				conditions := make([]map[string]any, 0, len(result.status.Conditions))
+				for _, condition := range result.status.Conditions {
+					conditions = append(conditions, map[string]any{"type": condition.Type, "status": condition.Status,
+						"reason": condition.Reason, "message": condition.Message, "observed_generation": condition.ObservedGeneration})
+				}
+				if level == slog.LevelDebug {
+					attributes = append(attributes, "conditions", conditions)
+				} else {
+					logger.Debug("Status conditions for "+result.kind+" "+result.namespace+"/"+result.name, append(attributes, "conditions", conditions)...)
+				}
 			}
-			attributes = append(attributes, "conditions", conditions)
 		}
 		logger.Log(context.Background(), level, result.logMessage(), attributes...)
 	}
@@ -189,6 +202,17 @@ func (r siteActionResult) logMessage() string {
 	case "delete":
 		return "Deleted " + target
 	case "status":
+		if r.healthChanged {
+			message := target + " is "
+			if r.status.StatusType == skupperv2alpha1.StatusError {
+				message += "in "
+			}
+			message += string(r.status.StatusType)
+			if r.status.Message != "" && r.status.Message != skupperv2alpha1.STATUS_OK {
+				message += ": " + r.status.Message
+			}
+			return message
+		}
 		return "Updated status for " + target
 	default:
 		return "Updated " + target
