@@ -180,12 +180,10 @@ func (p *sitePlan) planSecuredAccess(s Snapshot) {
 		if object.Annotations == nil {
 			object.Annotations = map[string]string{}
 		}
-		for key, value := range intent.Annotations {
-			object.Annotations[key] = value
-		}
 		if s.Metadata != nil {
 			s.Metadata.SetObjectMetadata(s.Namespace, object.Name, "SecuredAccess", &object.ObjectMeta)
 		}
+		maps.Copy(object.Annotations, intent.Annotations)
 		if observed == nil || !equality.Semantic.DeepEqual(object.ObjectMeta, observed.ObjectMeta) || !reflect.DeepEqual(object.Spec, observed.Spec) {
 			p.accesses = append(p.accesses, object)
 		}
@@ -332,21 +330,22 @@ func (p *sitePlan) planCleanup(s Snapshot) {
 		}
 		ref := access.OwnerReferences[0]
 		if ref.APIVersion != "skupper.io/v2alpha1" || ref.Kind != "RouterAccess" || ref.UID == "" || ref.Name == "" ||
-			access.Annotations["internal.skupper.io/routeraccess"] != ref.Name || access.Annotations["internal.skupper.io/controlled"] != "true" ||
 			access.Spec.Selector["skupper.io/component"] != "router" || (access.Name != ref.Name && access.Name != ref.Name+"-2") {
 			continue
 		}
-		stillExists := false
+		// Only a live author can retire its output. Kubernetes GC handles absent authors.
 		for _, definition := range s.RouterAccesses {
-			if definition.UID == ref.UID && definition.Name == ref.Name {
-				stillExists = true
-				break
+			if definition.UID != ref.UID || definition.Name != ref.Name {
+				continue
 			}
-		}
-		// Cache absence cannot prove owner deletion. Kubernetes GC retires
-		// absent authors; only an observed author can retire its HA output.
-		if stillExists {
-			p.deleteAccesses = append(p.deleteAccesses, access.DeepCopy())
+			author, hasAuthor := access.Annotations["internal.skupper.io/routeraccess"]
+			controlled, hasControl := access.Annotations["internal.skupper.io/controlled"]
+			// Older templates could overwrite both markers. Require an exact secondary spec in that case.
+			if (author == ref.Name && controlled == "true") || (hasAuthor && hasControl && !p.desired.Site.Spec.HA && access.Name == ref.Name+"-2" &&
+				equality.Semantic.DeepEqual(access.Spec, asSecuredAccessSpec(definition, "skupper-router-2", p.desired.Site.DefaultIssuer()))) {
+				p.deleteAccesses = append(p.deleteAccesses, access.DeepCopy())
+			}
+			break
 		}
 	}
 }

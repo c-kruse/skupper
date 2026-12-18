@@ -484,6 +484,10 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 	assert.NilError(t, err)
 	h := newSiteScopeTest(t, clients)
 	metadata := labels.NewLabelsAndAnnotations("controller")
+	overrides := map[string]string{"internal.skupper.io/controlled": "false", "internal.skupper.io/routeraccess": "wrong"}
+	assert.NilError(t, metadata.Update("controller/access", &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Namespace: "controller", Name: "access", Labels: map[string]string{"skupper.io/label-template": "true"}, Annotations: overrides,
+	}, Data: map[string]string{"kind": "SecuredAccess"}}))
 	assert.NilError(t, metadata.Update("controller/all", &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "controller", Name: "all", Labels: map[string]string{"skupper.io/label-template": "true", "policy": "applied"}, Annotations: map[string]string{"policy": "applied"},
 	}}))
@@ -530,12 +534,24 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 	certificate, err := clients.Skupper.SkupperV2alpha1().Certificates("test").Get(ctx, "skupper-local-server", metav1.GetOptions{})
 	assert.NilError(t, err)
 	assert.DeepEqual(t, certificate.Spec.Hosts, []string{"skupper-router-local", "skupper-router-local.test", "skupper-router-local.test.svc.cluster.local"})
+	secured := clients.Skupper.SkupperV2alpha1().SecuredAccesses("test")
+	secondary, err := secured.Get(ctx, "skupper-router-2", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Equal(t, secondary.Annotations["internal.skupper.io/controlled"], "true")
+	assert.Equal(t, secondary.Annotations["internal.skupper.io/routeraccess"], "skupper-router")
+	assert.Equal(t, secondary.Annotations["policy"], "applied")
+	secondary.Annotations = overrides
+	_, err = secured.Update(ctx, secondary, metav1.UpdateOptions{})
+	assert.NilError(t, err)
 	current, err := clients.Skupper.SkupperV2alpha1().Sites("test").Get(ctx, "site", metav1.GetOptions{})
 	assert.NilError(t, err)
+	current.Spec.HA = false
 	current.Spec.ServiceAccount = "external-sa"
 	_, err = clients.Skupper.SkupperV2alpha1().Sites("test").Update(ctx, current, metav1.UpdateOptions{})
 	assert.NilError(t, err)
 	assert.NilError(t, h.run())
+	_, err = secured.Get(ctx, secondary.Name, metav1.GetOptions{})
+	assert.Assert(t, apierrors.IsNotFound(err))
 	deployment, err := deployments.Get(ctx, "skupper-router", metav1.GetOptions{})
 	assert.NilError(t, err)
 	sa, _, err := unstructured.NestedString(deployment.Object, "spec", "template", "spec", "serviceAccount")
