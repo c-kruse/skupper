@@ -167,8 +167,8 @@ func asSecuredAccessSpec(routerAccess *skupperv2alpha1.RouterAccess, group strin
 	for _, role := range routerAccess.Spec.Roles {
 		spec.Ports = append(spec.Ports, skupperv2alpha1.SecuredAccessPort{
 			Name:       role.Name,
-			Port:       role.Port,
-			TargetPort: role.Port,
+			Port:       int(role.GetPort()),
+			TargetPort: int(role.GetPort()),
 			Protocol:   "TCP",
 		})
 	}

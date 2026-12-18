@@ -42,7 +42,7 @@ func (m RouterAccessMap) desiredConnectors(targetGroups []string) []qdr.Connecto
 				Name:       name,
 				Host:       group,
 				Role:       qdr.RoleInterRouter,
-				Port:       strconv.Itoa(role.Port),
+				Port:       strconv.Itoa(int(role.GetPort())),
 				SslProfile: ra.Spec.TlsCredentials,
 				Cost:       1,
 			}

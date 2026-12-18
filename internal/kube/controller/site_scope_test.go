@@ -299,7 +299,7 @@ func TestSiteScopeInterruptedTLSRecovery(t *testing.T) {
 	link := &api.Link{ObjectMeta: metav1.ObjectMeta{Name: "upstream", Namespace: "test"}, Spec: api.LinkSpec{TlsCredentials: "credentials", Endpoints: []api.Endpoint{{Name: "inter-router", Host: "remote.example", Port: "55671"}}}}
 	clients, err := fakeclient.NewFakeClient("test", []runtime.Object{credential, siteScopeConfigMap(t, definition, "skupper-router", &config), siteScopeConfigMap(t, definition, "skupper-router-2", &secondary)}, []runtime.Object{
 		definition, f.listener("regular", "test", "application", 80), named, f.multiKeyListener("priority", "test", "priority", 82), link,
-		f.routerAccess("access", "test", "local", "", false, "", f.role("inter-router", 55671)),
+		f.routerAccess("access", "test", "local", "", false, "", f.role("inter-router", 0)),
 	}, "")
 	assert.NilError(t, err)
 	h := newSiteScopeTest(t, clients)
@@ -328,6 +328,7 @@ func TestSiteScopeInterruptedTLSRecovery(t *testing.T) {
 		assert.Equal(t, current.Connectors["upstream"].Host, "remote.example")
 	}
 	assert.Equal(t, h.config("skupper-router-2").Connectors["skupper-router"].Host, "skupper-router")
+	assert.Equal(t, h.config("skupper-router-2").Connectors["skupper-router"].Port, "55671")
 	for _, settings := range []map[string]string{{"ingress-class": "first", "custom": "keep"}, {"ingress-class": "second"}, {}, nil} {
 		access, err := clients.Skupper.SkupperV2alpha1().RouterAccesses("test").Get(ctx, "access", metav1.GetOptions{})
 		assert.NilError(t, err)
@@ -337,6 +338,7 @@ func TestSiteScopeInterruptedTLSRecovery(t *testing.T) {
 		assert.NilError(t, h.run())
 		exposure, err := clients.Skupper.SkupperV2alpha1().SecuredAccesses("test").Get(ctx, "access", metav1.GetOptions{})
 		assert.NilError(t, err)
+		assert.Equal(t, exposure.Spec.Ports[0].Port, 55671)
 		if len(settings) == 0 {
 			settings = nil
 		}
