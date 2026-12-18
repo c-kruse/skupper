@@ -637,18 +637,21 @@ func TestRoutingMatchingRequiresReadyRouter(t *testing.T) {
 	assert.NilError(t, err)
 	check(true, "")
 	cms := clients.Kube.CoreV1().ConfigMaps("test")
-	broken, err := cms.Get(ctx, network.Name, metav1.GetOptions{})
-	assert.NilError(t, err)
-	broken.Data = map[string]string{"NetworkStatus": "{bad"}
-	_, err = cms.Update(ctx, broken, metav1.UpdateOptions{})
-	assert.NilError(t, err)
+	assert.NilError(t, cms.Delete(ctx, network.Name, metav1.DeleteOptions{}))
 	check(false, "Network status unavailable")
-	broken, err = cms.Get(ctx, network.Name, metav1.GetOptions{})
-	assert.NilError(t, err)
-	broken.Data = network.Data
-	_, err = cms.Update(ctx, broken, metav1.UpdateOptions{})
+	current, err := cms.Create(ctx, network, metav1.CreateOptions{})
 	assert.NilError(t, err)
 	check(true, "")
+	for _, value := range []string{"", "{bad"} {
+		current.Data = map[string]string{"NetworkStatus": value}
+		current, err = cms.Update(ctx, current, metav1.UpdateOptions{})
+		assert.NilError(t, err)
+		check(false, "Network status unavailable")
+		current.Data = network.Data
+		current, err = cms.Update(ctx, current, metav1.UpdateOptions{})
+		assert.NilError(t, err)
+		check(true, "")
+	}
 	router, err := cms.Get(ctx, "skupper-router", metav1.GetOptions{})
 	assert.NilError(t, err)
 	data := router.DeepCopy().Data

@@ -261,6 +261,8 @@ func (d *RoutingDesired) readNetworkStatus(s Snapshot) {
 		} else {
 			d.Network = internalnetwork.ExtractSiteRecords(status)
 		}
+	} else {
+		d.NetworkError = fmt.Errorf("network status unavailable")
 	}
 }
 
