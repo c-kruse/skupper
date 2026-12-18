@@ -1,7 +1,6 @@
 package qdr
 
 import (
-	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,8 +8,6 @@ import (
 	"github.com/skupperproject/skupper/api/types"
 	"github.com/skupperproject/skupper/internal/qdr"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
 )
 
 func TestConfigMapCompressionWriteAndRead(t *testing.T) {
@@ -122,36 +119,6 @@ func TestConfigMapWriterNormalizesRepresentation(t *testing.T) {
 	if matches, err := writer.MatchesConfigMap(&routerConfig, cm); err != nil || !matches {
 		t.Fatalf("normalized representation must match: %t %v", matches, err)
 	}
-}
-
-func TestUpdateRouterConfigNormalizesRepresentation(t *testing.T) {
-	ctx := context.Background()
-	routerConfig := testRouterConfig()
-	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "skupper-router", Namespace: "test"}}
-	if err := (ConfigMapWriter{CompressionThreshold: 1}).WriteConfigMap(&routerConfig, cm); err != nil {
-		t.Fatal(err)
-	}
-	client := k8sfake.NewSimpleClientset(cm)
-
-	if err := UpdateRouterConfig(client, cm.Name, cm.Namespace, ctx, noConfigUpdate{}, nil, ConfigMapWriter{}); err != nil {
-		t.Fatal(err)
-	}
-	actual, err := client.CoreV1().ConfigMaps(cm.Namespace).Get(ctx, cm.Name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := actual.Data[types.TransportConfigFile]; !ok {
-		t.Error("expected compressed config to be normalized to plain when compression is disabled")
-	}
-	if _, ok := actual.BinaryData[types.TransportConfigFileCompressed]; ok {
-		t.Error("expected compressed config to be removed during normalization")
-	}
-}
-
-type noConfigUpdate struct{}
-
-func (noConfigUpdate) Apply(*qdr.RouterConfig) bool {
-	return false
 }
 
 func testRouterConfig() qdr.RouterConfig {

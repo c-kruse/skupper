@@ -46,14 +46,6 @@ func (w ConfigMapWriter) WriteConfigMap(rc *qdr.RouterConfig, cm *corev1.ConfigM
 	return w.writeConfigMapData(marshalled, cm)
 }
 
-func (w ConfigMapWriter) usesDesiredRepresentation(rc *qdr.RouterConfig, cm *corev1.ConfigMap) (bool, error) {
-	marshalled, err := qdr.MarshalRouterConfig(*rc)
-	if err != nil {
-		return false, err
-	}
-	return w.matchesRepresentation(marshalled, cm), nil
-}
-
 func (w ConfigMapWriter) matchesRepresentation(marshalled string, cm *corev1.ConfigMap) bool {
 	_, plain := cm.Data[types.TransportConfigFile]
 	_, compressed := cm.BinaryData[types.TransportConfigFileCompressed]

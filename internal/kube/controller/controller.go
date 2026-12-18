@@ -85,12 +85,6 @@ func (c *Controller) Namespace() string                  { return c.self.Namespa
 func (c *Controller) SnapshotMetadata(namespace string) *labels.LabelsAndAnnotations {
 	return c.labelling.Snapshot(namespace)
 }
-func (c *Controller) SetLabels(namespace, name, kind string, ls map[string]string) bool {
-	return c.labelling.SetLabels(namespace, name, kind, ls)
-}
-func (c *Controller) SetAnnotations(namespace, name, kind string, as map[string]string) bool {
-	return c.labelling.SetAnnotations(namespace, name, kind, as)
-}
 
 func (c *Controller) getDeploymentForPod(podName, namespace string) (*appsv1.Deployment, error) {
 	matches := regexp.MustCompile(`^(\S+)\-[a-z0-9]+\-[a-z0-9]{5}$`).FindStringSubmatch(podName)
