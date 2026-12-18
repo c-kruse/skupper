@@ -808,8 +808,8 @@ func TestSiteScopeLegacyListenerClaims(t *testing.T) {
 func TestSiteScopeSecondaryOwnership(t *testing.T) {
 	for _, ha := range []bool{false, true} {
 		for _, owned := range []bool{false, true} {
-			for _, marked := range []bool{false, true} {
-				t.Run(fmt.Sprintf("ha=%t/owned=%t/marked=%t", ha, owned, marked), func(t *testing.T) {
+			for _, state := range []string{"unmarked", "marked", "corrupt"} {
+				t.Run(fmt.Sprintf("ha=%t/owned=%t/%s", ha, owned, state), func(t *testing.T) {
 					ctx := context.Background()
 					definition := f.site("site", "test", "none", ha, false)
 					config := qdr.InitialConfig("secondary", string(definition.UID), "old", false, 3)
@@ -819,7 +819,10 @@ func TestSiteScopeSecondaryOwnership(t *testing.T) {
 						cm.OwnerReferences = nil
 						cm.Data = map[string]string{"unrelated": "preserve"}
 					}
-					if !marked {
+					if state == "corrupt" {
+						cm.Data[skuppertypes.TransportConfigFile] = "{"
+					}
+					if state == "unmarked" {
 						cm.Labels = nil
 					}
 					clients, err := fakeclient.NewFakeClient("test", []runtime.Object{cm}, []runtime.Object{definition, f.listener("listen", "test", "application", 8080)}, "")
@@ -829,12 +832,17 @@ func TestSiteScopeSecondaryOwnership(t *testing.T) {
 						assert.ErrorContains(t, h.run(), "conflicting ownership")
 						return
 					}
+					if ha && state == "corrupt" {
+						assert.ErrorContains(t, h.run(), "read router configuration skupper-router-2")
+						return
+					}
 					assert.NilError(t, h.run())
-					if owned {
-						assert.Equal(t, h.config("skupper-router").Bridges.TcpListeners["listener/listen"].Port, "2409")
+					primary := h.config("skupper-router")
+					if owned && state != "corrupt" {
+						assert.Equal(t, primary.Bridges.TcpListeners["listener/listen"].Port, "2409")
 					}
 					actual, err := clients.Kube.CoreV1().ConfigMaps("test").Get(ctx, cm.Name, metav1.GetOptions{})
-					if owned && marked && !ha {
+					if owned && state != "unmarked" && !ha {
 						assert.Assert(t, apierrors.IsNotFound(err))
 						return
 					}

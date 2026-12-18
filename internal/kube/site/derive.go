@@ -237,13 +237,17 @@ func (s Snapshot) readRouterConfigs(active *skupperv2alpha1.Site) (map[string]*q
 		if !marked && name != "skupper-router" && name != "skupper-router-2" {
 			continue
 		}
+		retired := name == "skupper-router-2" && !active.Spec.HA
 		if !ownedBySite(cm, active) {
-			if name == "skupper-router-2" && !active.Spec.HA {
+			if retired {
 				continue
 			}
 			return nil, fmt.Errorf("router configuration %s has conflicting ownership", name)
 		}
 		parsed, err := kubeqdr.GetRouterConfigFromConfigMap(cm)
+		if retired && parsed == nil {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read router configuration %s: %w", name, err)
 		}
