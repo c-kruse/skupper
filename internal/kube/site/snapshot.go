@@ -80,13 +80,13 @@ type Snapshot struct {
 // siteIdentity copies definitions and ownership anchors for ActiveSite selection.
 func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 	s := Snapshot{Namespace: namespace}
-	if w == nil || w.Sites == nil || w.Services == nil || w.ConfigMaps == nil {
+	if w == nil || w.Sites == nil || w.ConfigMaps == nil {
 		return s, fmt.Errorf("Site identity inventories unavailable")
 	}
 	required := []interface {
 		HasSynced() func() bool
 		IsStopped() bool
-	}{w.Sites, w.Services, w.ConfigMaps}
+	}{w.Sites, w.ConfigMaps}
 	for _, gvr := range siteNativeResources {
 		cache := w.Native[gvr]
 		if cache == nil {
@@ -110,14 +110,6 @@ func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 	}
 	for _, o := range sites {
 		s.Sites = append(s.Sites, o.DeepCopy())
-	}
-	s.Services = map[string]*corev1.Service{}
-	services, err := w.Services.ListNamespace(namespace)
-	if err != nil {
-		return s, err
-	}
-	for _, o := range services {
-		s.Services[o.Name] = o.DeepCopy()
 	}
 	s.ConfigMaps = map[string]*corev1.ConfigMap{}
 	configs, err := w.ConfigMaps.ListNamespace(namespace)
@@ -188,6 +180,14 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters, 
 	}
 	if parameters.Sizing != nil {
 		s.Sizing = parameters.Sizing.Snapshot()
+	}
+	s.Services = map[string]*corev1.Service{}
+	services, err := w.Services.ListNamespace(namespace)
+	if err != nil {
+		return s, err
+	}
+	for _, o := range services {
+		s.Services[o.Name] = o.DeepCopy()
 	}
 	listeners, err := w.Listeners.ListNamespace(namespace)
 	if err != nil {

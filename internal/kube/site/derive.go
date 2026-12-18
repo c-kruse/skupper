@@ -74,9 +74,8 @@ func ownedBySite(object metav1.Object, site *skupperv2alpha1.Site) bool {
 	return ok && site != nil && ref.Name == site.Name && ref.UID == site.UID
 }
 
-// ActiveSite selects the owner of surviving infrastructure, preferring skupper-router's ConfigMap.
-// It selects the oldest Site when no owned outputs survive. Conflicting owners
-// or outputs belonging to a missing Site block selection.
+// ActiveSite prefers the owner of skupper-router's ConfigMap, then surviving
+// router configuration, Deployments and RBAC. Without an anchor the oldest Site wins.
 func (s Snapshot) ActiveSite() (*skupperv2alpha1.Site, error) {
 	if !s.Controlled || len(s.Sites) == 0 {
 		return nil, nil
@@ -94,9 +93,6 @@ func (s Snapshot) ActiveSite() (*skupperv2alpha1.Site, error) {
 			if _, ok := cm.Labels["internal.skupper.io/router-config"]; ok {
 				outputs = append(outputs, cm)
 			}
-		}
-		for _, service := range s.Services {
-			outputs = append(outputs, service)
 		}
 		for gvr, inventory := range s.Native {
 			for name, object := range inventory {

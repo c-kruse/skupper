@@ -243,12 +243,7 @@ func TestSiteScopeServiceOwnership(t *testing.T) {
 			clients, err := fakeclient.NewFakeClient("test", []runtime.Object{service}, []runtime.Object{definition, f.listener("listener", "test", "shared", 8080)}, "")
 			assert.NilError(t, err)
 			h := newSiteScopeTest(t, clients)
-			runErr := h.run()
-			if ownership == "replacement" {
-				assert.ErrorContains(t, runErr, "absent Site")
-			} else {
-				assert.NilError(t, runErr)
-			}
+			assert.NilError(t, h.run())
 			current, err := clients.Skupper.SkupperV2alpha1().Listeners("test").Get(ctx, "listener", metav1.GetOptions{})
 			assert.NilError(t, err)
 			assert.Equal(t, current.IsConfigured(), ownership == "current without markers")
