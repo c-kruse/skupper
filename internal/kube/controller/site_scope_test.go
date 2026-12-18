@@ -464,6 +464,13 @@ func TestSiteScopePodEligibility(t *testing.T) {
 	}
 }
 
+func TestSiteScopeOccupiedSecuredAccess(t *testing.T) {
+	foreign := &api.SecuredAccess{ObjectMeta: metav1.ObjectMeta{Name: "skupper-router", Namespace: "test"}}
+	clients, err := fakeclient.NewFakeClient("test", nil, []runtime.Object{f.site("site", "test", "default", false, false), foreign}, "")
+	assert.NilError(t, err)
+	assert.ErrorContains(t, newSiteScopeTest(t, clients).run(), "SecuredAccess skupper-router has conflicting ownership")
+}
+
 func TestSiteScopeInfrastructure(t *testing.T) {
 	ctx := context.Background()
 	definition := f.site("site", "test", "default", true, false)

@@ -165,10 +165,6 @@ func (p *sitePlan) planSecuredAccess(s Snapshot) {
 		}
 		object := intent.DeepCopy()
 		if observed != nil {
-			// Wait for the default RouterAccess UID before updating its SecuredAccess.
-			if len(intent.OwnerReferences) == 1 && intent.OwnerReferences[0].UID == "" {
-				continue
-			}
 			if !reflect.DeepEqual(observed.OwnerReferences, intent.OwnerReferences) {
 				p.fail("SecuredAccess", intent.Name, fmt.Errorf("SecuredAccess %s has conflicting ownership", intent.Name))
 				continue
