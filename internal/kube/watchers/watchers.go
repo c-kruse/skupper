@@ -367,8 +367,8 @@ func (c *EventProcessor) WatchAllSecrets(namespace string, handler SecretHandler
 	return addEventProcessorWatcher(c, handler, corev1.SchemeGroupVersion, informer)
 }
 
-// SubscribeSecrets shares the cache and lifetime, but queues an independent consumer.
-func (c *EventProcessor) SubscribeSecrets(source *SecretWatcher, name string, handler SecretHandler) *SecretWatcher {
+// SubscribeSecrets shares the cache but queues only events for the given namespace/name.
+func (c *EventProcessor) SubscribeSecrets(source *SecretWatcher, secretKey string, handler SecretHandler) *SecretWatcher {
 	watcher := NewResourceWatcher(handler, corev1.SchemeGroupVersion, source.informer)
 	source.informer.AddEventHandler(cache.FilteringResourceEventHandler{
 		FilterFunc: func(object interface{}) bool {
@@ -377,8 +377,7 @@ func (c *EventProcessor) SubscribeSecrets(source *SecretWatcher, name string, ha
 				utilruntime.HandleError(err)
 				return false
 			}
-			_, current, err := cache.SplitMetaNamespaceKey(key)
-			return err == nil && current == name
+			return key == secretKey
 		},
 		Handler: c.newEventHandler(watcher),
 	})
