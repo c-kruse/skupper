@@ -1,6 +1,7 @@
 package site
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -235,6 +236,11 @@ func (p *sitePlan) planTLSSecrets(s Snapshot) {
 
 func (p *sitePlan) planRouterConfigs(s Snapshot, writer kubeqdr.ConfigMapWriter) {
 	desired := p.desired
+	claims, err := json.Marshal(desired.portClaims)
+	if err != nil {
+		p.fail("ConfigMap", "skupper-router", err)
+		return
+	}
 	for _, group := range desired.Groups {
 		observed := s.ConfigMaps[group]
 		var cm *corev1.ConfigMap
@@ -267,6 +273,10 @@ func (p *sitePlan) planRouterConfigs(s Snapshot, writer kubeqdr.ConfigMapWriter)
 				continue
 			}
 		}
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[listenerClaimsKey] = string(claims)
 		// Semantic equality treats empty policy metadata maps as equal to omitted stored maps.
 		if observed == nil || !equality.Semantic.DeepEqual(observed, cm) {
 			p.configMaps = append(p.configMaps, cm)
