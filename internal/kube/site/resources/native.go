@@ -27,19 +27,10 @@ func NativeOwnershipHandoff(observed *unstructured.Unstructured, manager string)
 	}) {
 		return nil, nil
 	}
-	patch, err := csaupgrade.UpgradeManagedFieldsPatch(observed, sets.New("controller", manager), manager)
-	if err != nil || len(patch) == 0 {
-		return patch, err
-	}
 	if observed.GetUID() == "" || observed.GetResourceVersion() == "" {
 		return nil, fmt.Errorf("native ownership handoff requires observed UID and resourceVersion")
 	}
-	var operations []map[string]interface{}
-	if err := json.Unmarshal(patch, &operations); err != nil {
-		return nil, err
-	}
-	operations = append([]map[string]interface{}{{"op": "test", "path": "/metadata/uid", "value": observed.GetUID()}}, operations...)
-	return json.Marshal(operations)
+	return csaupgrade.UpgradeManagedFieldsPatch(observed, sets.New("controller", manager), manager)
 }
 
 // ApplyNative creates absent Site outputs and force-applies observed outputs.
