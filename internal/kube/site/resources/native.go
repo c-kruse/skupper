@@ -42,22 +42,22 @@ func NativeOwnershipHandoff(observed *unstructured.Unstructured, manager string)
 	return json.Marshal(operations)
 }
 
-// ApplyNative force-applies Site-authored fields. Updates are guarded against
-// stale observations and replacement; an absent observation cannot prevent
-// same-name adoption between snapshot and execution.
+// ApplyNative creates absent Site outputs and force-applies observed outputs.
+// Updates require the observed UID and resourceVersion.
 func ApplyNative(ctx context.Context, client dynamic.ResourceInterface, observed, desired *unstructured.Unstructured, manager string) (*unstructured.Unstructured, error) {
 	if desired == nil || manager == "" {
 		return nil, fmt.Errorf("native Site intent and field manager are required")
 	}
 	object := desired.DeepCopy()
-	if observed != nil {
-		if observed.GetUID() == "" || observed.GetResourceVersion() == "" ||
-			observed.GroupVersionKind() != desired.GroupVersionKind() || observed.GetName() != desired.GetName() || observed.GetNamespace() != desired.GetNamespace() {
-			return nil, fmt.Errorf("guarded native Site update requires matching observed identity, UID and resourceVersion")
-		}
-		object.SetUID(observed.GetUID())
-		object.SetResourceVersion(observed.GetResourceVersion())
+	if observed == nil {
+		return client.Create(ctx, object, metav1.CreateOptions{FieldManager: manager})
 	}
+	if observed.GetUID() == "" || observed.GetResourceVersion() == "" ||
+		observed.GroupVersionKind() != desired.GroupVersionKind() || observed.GetName() != desired.GetName() || observed.GetNamespace() != desired.GetNamespace() {
+		return nil, fmt.Errorf("guarded native Site update requires matching observed identity, UID and resourceVersion")
+	}
+	object.SetUID(observed.GetUID())
+	object.SetResourceVersion(observed.GetResourceVersion())
 	data, err := json.Marshal(object)
 	if err != nil {
 		return nil, err

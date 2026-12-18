@@ -52,6 +52,18 @@ func TestSimpleSite(t *testing.T) {
 	assert.Equal(t, deployment.Labels["skupper.io/component"], "router")
 	assert.Equal(t, deployment.Labels["application"], "skupper-router")
 	assert.Equal(t, len(deployment.Spec.Template.Spec.Containers), 2)
+	waitFor(t, 30*time.Second, 100*time.Millisecond, func() (bool, error) {
+		current, err := tc.clients.GetKubeClient().AppsV1().Deployments(namespace).Get(ctx, "skupper-router", metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range current.ManagedFields {
+			if entry.Manager == "skupper-controller" && entry.Operation == metav1.ManagedFieldsOperationApply {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
 }
 
 func TestSiteNativeApply(t *testing.T) {
@@ -61,7 +73,7 @@ func TestSiteNativeApply(t *testing.T) {
 	services := tc.clients.GetDynamicClient().Resource(schema.GroupVersionResource{Version: "v1", Resource: "services"}).Namespace("native-apply")
 	desired := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1", "kind": "Service",
-		"metadata": map[string]interface{}{"name": "listener", "namespace": "native-apply", "annotations": map[string]interface{}{"owned": "original"}},
+		"metadata": map[string]interface{}{"name": "listener", "namespace": "native-apply", "annotations": map[string]interface{}{"owned": "original", "removed-before-apply": "original"}},
 		"spec":     map[string]interface{}{"selector": map[string]interface{}{"app": "router"}, "ports": []interface{}{map[string]interface{}{"port": int64(8080)}}},
 	}}
 	apply := func(observed *unstructured.Unstructured) *unstructured.Unstructured {
@@ -74,8 +86,21 @@ func TestSiteNativeApply(t *testing.T) {
 	ip, _, err := unstructured.NestedString(created.Object, "spec", "clusterIP")
 	assert.NilError(t, err)
 	assert.Assert(t, ip != "")
-	settled := apply(created)
-	assert.Equal(t, settled.GetResourceVersion(), created.GetResourceVersion())
+	_, err = resources.ApplyNative(ctx, services, nil, desired, "skupper-controller")
+	assert.Assert(t, apierrors.IsAlreadyExists(err), "a stale absent observation must not adopt an existing object")
+	unchangedCreate, err := services.Get(ctx, "listener", metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Equal(t, unchangedCreate.GetResourceVersion(), created.GetResourceVersion())
+	desired.SetAnnotations(map[string]string{"owned": "original"})
+	patch, err := resources.NativeOwnershipHandoff(created, "skupper-controller")
+	assert.NilError(t, err)
+	handedOff, err := services.Patch(ctx, "listener", types.JSONPatchType, patch, metav1.PatchOptions{})
+	assert.NilError(t, err)
+	firstApply := apply(handedOff)
+	_, retained := firstApply.GetAnnotations()["removed-before-apply"]
+	assert.Assert(t, !retained, "handoff must retain ownership of fields dropped before the first apply")
+	settled := apply(firstApply)
+	assert.Equal(t, settled.GetResourceVersion(), firstApply.GetResourceVersion())
 
 	edited, err := services.Patch(ctx, "listener", types.MergePatchType, []byte(`{"metadata":{"annotations":{"external":"keep","owned":"changed"}},"spec":{"type":"NodePort"}}`), metav1.PatchOptions{FieldManager: "user"})
 	assert.NilError(t, err)

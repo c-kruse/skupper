@@ -230,7 +230,7 @@ func (e *siteExecution) applyNative(operation nativeOperation) error {
 	unchanged := false
 	if err := e.run(object.GetKind(), action, object, func() error {
 		written, err := resources.ApplyNative(ctx, m.Clients.GetDynamicClient().Resource(nativeResource(object)).Namespace(object.GetNamespace()), operation.observed, object, "skupper-controller")
-		if err == nil {
+		if err == nil && operation.observed != nil {
 			err = m.applyCache.Remember(written, object)
 		}
 		unchanged = err == nil && operation.observed != nil && written.GetResourceVersion() == operation.observed.GetResourceVersion()
