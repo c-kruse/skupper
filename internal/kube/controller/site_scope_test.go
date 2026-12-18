@@ -480,13 +480,18 @@ func TestSiteScopeInfrastructure(t *testing.T) {
 	assert.NilError(t, metadata.Update("controller/all", &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "controller", Name: "all", Labels: map[string]string{"skupper.io/label-template": "true", "policy": "applied"}, Annotations: map[string]string{"policy": "applied"},
 	}}))
-	for _, entry := range []struct{ name, selector, value string }{{"a", "skupper.io/component=router", "first"}, {"z", "precedence=first", "last"}} {
+	for _, entry := range []struct{ name, selector, value string }{
+		{"a", "precedence=last", "stale"},
+		{"b", "skupper.io/component=router,!precedence", "first"},
+		{"z", "precedence=first", "last"},
+	} {
 		assert.NilError(t, metadata.Update("controller/"+entry.name, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "controller", Name: entry.name, Labels: map[string]string{"skupper.io/label-template": "true", "precedence": entry.value}}, Data: map[string]string{"kind": "Deployment", "labelSelector": entry.selector, "includePods": "true"}}))
 	}
 	h.parameters.Metadata = metadata
 	h.parameters.RouterImage = skuppertypes.ImageDetails{Name: "example.invalid/router:test", PullPolicy: "IfNotPresent"}
 	h.parameters.AdaptorImage = h.parameters.RouterImage
 	assert.NilError(t, h.run())
+	assert.NilError(t, h.run()) // The first pass's labels must not invalidate the negative selector.
 	assert.Equal(t, h.config("skupper-router").Bridges.TcpConnectors["connector/backend@unreachable.example"].Host, "unreachable.example")
 	deployments := clients.Dynamic.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace("test")
 	for _, name := range []string{"skupper-router", "skupper-router-2"} {

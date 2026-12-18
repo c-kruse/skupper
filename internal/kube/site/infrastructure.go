@@ -167,7 +167,7 @@ func Derive(s Snapshot) (Desired, error) {
 			err = fmt.Errorf("%s %s has conflicting ownership", object.GetKind(), object.GetName())
 		}
 		if err == nil {
-			err = s.applyNativeMetadata(object, observed)
+			err = s.applyNativeMetadata(object)
 		}
 		if err == nil && object.GetKind() == "Service" {
 			if exposure := d.Exposures[object.GetName()]; exposure != nil {
@@ -235,7 +235,7 @@ func (s Snapshot) observedNative(desired *unstructured.Unstructured) (*unstructu
 	return s.Native[nativeResource(desired)][desired.GetName()], nil
 }
 
-func (s Snapshot) applyNativeMetadata(desired, observed *unstructured.Unstructured) error {
+func (s Snapshot) applyNativeMetadata(desired *unstructured.Unstructured) error {
 	if s.Metadata == nil || (desired.GetKind() != "Deployment" && desired.GetKind() != "Service") {
 		return nil
 	}
@@ -243,41 +243,17 @@ func (s Snapshot) applyNativeMetadata(desired, observed *unstructured.Unstructur
 	if desired.GetKind() == "Deployment" {
 		policyName = "skupper-router"
 	}
-	metadata := metav1.ObjectMeta{Labels: map[string]string{}, Annotations: map[string]string{}}
-	if observed != nil {
-		maps.Copy(metadata.Labels, observed.GetLabels())
-		maps.Copy(metadata.Annotations, observed.GetAnnotations())
+	// Observed labels can make a negative selector reject its own output on the next pass.
+	metadata := metav1.ObjectMeta{Labels: desired.GetLabels(), Annotations: desired.GetAnnotations()}
+	s.Metadata.SetObjectMetadata(s.Namespace, policyName, desired.GetKind(), &metadata)
+	if len(metadata.Labels) != 0 {
+		desired.SetLabels(metadata.Labels)
 	}
-	maps.Copy(metadata.Labels, desired.GetLabels())
-	maps.Copy(metadata.Annotations, desired.GetAnnotations())
-	applied := s.Metadata.ApplyObjectMetadata(s.Namespace, policyName, desired.GetKind(), &metadata)
-	labels, annotations := desired.GetLabels(), desired.GetAnnotations()
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	maps.Copy(labels, applied.Labels)
-	maps.Copy(annotations, applied.Annotations)
-	if len(labels) != 0 {
-		desired.SetLabels(labels)
-	}
-	if len(annotations) != 0 {
-		desired.SetAnnotations(annotations)
+	if len(metadata.Annotations) != 0 {
+		desired.SetAnnotations(metadata.Annotations)
 	}
 	if desired.GetKind() != "Deployment" {
 		return nil
-	}
-	var podMetadata metav1.ObjectMeta
-	if observed != nil {
-		value, _, err := unstructured.NestedMap(observed.Object, "spec", "template", "metadata")
-		if err != nil {
-			return err
-		}
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(value, &podMetadata); err != nil {
-			return err
-		}
 	}
 	value, _, err := unstructured.NestedMap(desired.Object, "spec", "template", "metadata")
 	if err != nil {
@@ -287,23 +263,7 @@ func (s Snapshot) applyNativeMetadata(desired, observed *unstructured.Unstructur
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(value, &authored); err != nil {
 		return err
 	}
-	if podMetadata.Labels == nil {
-		podMetadata.Labels = map[string]string{}
-	}
-	if podMetadata.Annotations == nil {
-		podMetadata.Annotations = map[string]string{}
-	}
-	maps.Copy(podMetadata.Labels, authored.Labels)
-	maps.Copy(podMetadata.Annotations, authored.Annotations)
-	applied = s.Metadata.ApplyPodObjectMetadata(s.Namespace, policyName, "Deployment", &podMetadata)
-	if authored.Labels == nil {
-		authored.Labels = map[string]string{}
-	}
-	if authored.Annotations == nil {
-		authored.Annotations = map[string]string{}
-	}
-	maps.Copy(authored.Labels, applied.Labels)
-	maps.Copy(authored.Annotations, applied.Annotations)
+	s.Metadata.SetPodObjectMetadata(s.Namespace, policyName, "Deployment", &authored)
 	value, err = runtime.DefaultUnstructuredConverter.ToUnstructured(&authored)
 	if err != nil {
 		return err
