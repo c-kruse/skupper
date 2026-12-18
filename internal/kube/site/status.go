@@ -172,6 +172,9 @@ func collectOutputFailures(actions []siteActionResult) (map[string]error, error)
 			continue
 		}
 		key := action.kind + "/" + action.name
+		if action.routerAccess != "" {
+			key = "RouterAccess/" + action.routerAccess
+		}
 		outputErrors[key] = errors.Join(outputErrors[key], action.err)
 		if action.action != "delete" && action.kind == "ConfigMap" {
 			publicationErr = firstError(publicationErr, action.err)
@@ -187,7 +190,7 @@ func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, d
 		object := observed.DeepCopy()
 		tlsErr := s.tlsError(object.Spec.TlsCredentials)
 		accessErr := d.RouterAccessErrors[object.Name]
-		err := firstError(accessErr, tlsErr, outputErrors["RouterAccess/"+object.Name], outputErrors["SecuredAccess/"+object.Name], outputErrors["SecuredAccess/"+object.Name+"-2"], configurationErr)
+		err := firstError(accessErr, tlsErr, outputErrors["RouterAccess/"+object.Name], configurationErr)
 		if derivationComplete && d.Site == nil {
 			err = errors.Join(err, fmt.Errorf("No active site in namespace"))
 		}

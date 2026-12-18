@@ -467,6 +467,31 @@ func TestSiteScopeOccupiedSecuredAccess(t *testing.T) {
 	assert.ErrorContains(t, newSiteScopeTest(t, clients).run(), "SecuredAccess skupper-router has conflicting ownership")
 }
 
+func TestSiteScopeReuseSecondaryAccess(t *testing.T) {
+	ctx := context.Background()
+	first := f.routerAccess("foo", "test", "local", "", false, "", f.role("inter-router", 55671))
+	second := f.routerAccess("foo-2", "test", "local", "", false, "", f.role("edge", 45671))
+	first.UID, second.UID = "first", "second"
+	old := f.securedAccess("foo-2", "test", "local", map[string]string{"skupper.io/component": "router", "skupper.io/group": "skupper-router-2"}, "", "")
+	old.OwnerReferences = []metav1.OwnerReference{{APIVersion: api.SchemeGroupVersion.String(), Kind: "RouterAccess", Name: first.Name, UID: first.UID}}
+	old.Annotations = map[string]string{"internal.skupper.io/controlled": "true", "internal.skupper.io/routeraccess": first.Name}
+	clients, err := fakeclient.NewFakeClient("test", nil, []runtime.Object{f.site("site", "test", "none", false, false), first, second, old}, "")
+	assert.NilError(t, err)
+	h := newSiteScopeTest(t, clients)
+	skupper := clients.Skupper.SkupperV2alpha1()
+	assert.ErrorContains(t, h.run(), "SecuredAccess foo-2 has conflicting ownership")
+	for _, name := range []string{"foo", "foo-2"} {
+		current, err := skupper.RouterAccesses("test").Get(ctx, name, metav1.GetOptions{})
+		assert.NilError(t, err)
+		assert.Equal(t, current.IsConfigured(), name == "foo", name)
+	}
+	assert.NilError(t, h.run())
+	output, err := skupper.SecuredAccesses("test").Get(ctx, second.Name, metav1.GetOptions{})
+	assert.NilError(t, err)
+	assert.Equal(t, output.OwnerReferences[0].UID, second.UID)
+	assert.Equal(t, output.Spec.Selector["skupper.io/group"], "skupper-router")
+}
+
 func TestSiteScopeInfrastructure(t *testing.T) {
 	ctx := context.Background()
 	definition := f.site("site", "test", "default", true, false)

@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 type nativeOperation struct {
@@ -166,7 +167,7 @@ func (p *sitePlan) planSecuredAccess(s Snapshot) {
 		object := intent.DeepCopy()
 		if observed != nil {
 			if !reflect.DeepEqual(observed.OwnerReferences, intent.OwnerReferences) {
-				p.fail("SecuredAccess", intent.Name, fmt.Errorf("SecuredAccess %s has conflicting ownership", intent.Name))
+				p.fail("RouterAccess", intent.OwnerReferences[0].Name, fmt.Errorf("SecuredAccess %s has conflicting ownership", intent.Name))
 				continue
 			}
 			object.ObjectMeta = *observed.ObjectMeta.DeepCopy()
@@ -306,12 +307,16 @@ func (p *sitePlan) planCleanup(s Snapshot) {
 			p.deleteConfigMaps = append(p.deleteConfigMaps, cm.DeepCopy())
 		}
 	}
-	accessNames := map[string]bool{}
+	type output struct {
+		name  string
+		owner types.UID
+	}
+	requested := map[output]bool{}
 	for _, access := range p.desired.Accesses {
-		accessNames[access.Name] = true
+		requested[output{access.Name, access.OwnerReferences[0].UID}] = true
 	}
 	for _, access := range s.Accesses {
-		if accessNames[access.Name] || len(access.OwnerReferences) != 1 {
+		if len(access.OwnerReferences) != 1 || requested[output{access.Name, access.OwnerReferences[0].UID}] {
 			continue
 		}
 		ref := access.OwnerReferences[0]

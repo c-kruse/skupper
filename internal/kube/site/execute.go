@@ -15,6 +15,7 @@ import (
 
 type siteActionResult struct {
 	kind, namespace, name, action string
+	routerAccess                  string
 	outcome                       string
 	duration                      time.Duration
 	status                        *skupperv2alpha1.Status
@@ -336,6 +337,9 @@ func (m *Scope) executeAction(kind, action string, object metav1.Object, operati
 	}
 	if result.err != nil {
 		result.outcome = "failed"
+		if kind == "SecuredAccess" {
+			result.routerAccess = object.GetOwnerReferences()[0].Name
+		}
 	}
 	result.duration = time.Since(started)
 	return result
