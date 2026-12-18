@@ -56,7 +56,7 @@ func (c *Controller) registerRouting(config *Config) {
 	c.accessMgr.BindCaches(w)
 
 	// Transitional Grants registration
-	c.startGrantServer = grants.Initialise(p, config.Namespace, namespace, config.GrantConfig, c.generateLinkConfig, c.IsControlled)
+	c.startGrantServer = grants.Initialise(p, config.Namespace, namespace, config.GrantConfig, c.generateLinkConfig, c.IsControlled, secrets)
 	p.WatchConfigMaps(skupperLogConfig(), config.Namespace, c.logConfigUpdate)
 }
 

@@ -355,6 +355,23 @@ func (c *EventProcessor) WatchAllSecrets(namespace string, handler SecretHandler
 	return addEventProcessorWatcher(c, handler, corev1.SchemeGroupVersion, informer)
 }
 
+// SubscribeSecrets shares the cache but queues only events for the given namespace/name.
+func (c *EventProcessor) SubscribeSecrets(source *SecretWatcher, secretKey string, handler SecretHandler) *SecretWatcher {
+	watcher := NewResourceWatcher(handler, corev1.SchemeGroupVersion, source.informer)
+	source.informer.AddEventHandler(cache.FilteringResourceEventHandler{
+		FilterFunc: func(object interface{}) bool {
+			key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(object)
+			if err != nil {
+				utilruntime.HandleError(err)
+				return false
+			}
+			return key == secretKey
+		},
+		Handler: c.newEventHandler(watcher),
+	})
+	return watcher
+}
+
 func (c *EventProcessor) WatchServices(options internalinterfaces.TweakListOptionsFunc, namespace string, handler ServiceHandler) *ServiceWatcher {
 	informer := corev1informer.NewFilteredServiceInformer(
 		c.client,
