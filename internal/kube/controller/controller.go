@@ -148,18 +148,12 @@ func (c *Controller) start(stopCh <-chan struct{}) error {
 	return nil
 }
 
-func (c *Controller) siteParameters(namespace string) site.SnapshotParameters {
-	sources := map[string]bool{}
-	for _, attached := range c.siteCaches.Attached.List() {
-		if attached.Spec.SiteNamespace == namespace {
-			sources[attached.Namespace] = c.namespaces.observedIsControlled(attached.Namespace)
-		}
-	}
+func (c *Controller) siteParameters() site.SnapshotParameters {
 	accessTypes := map[string]bool{}
 	for _, kind := range []string{"local", "loadbalancer", "nodeport", "route", "ingress", "ingress-nginx", "contour-http-proxy", "gateway"} {
 		accessTypes[kind] = c.accessMgr.IsValidAccessType(kind)
 	}
-	return site.SnapshotParameters{SourcesControlled: sources, AccessTypes: accessTypes,
+	return site.SnapshotParameters{AccessTypes: accessTypes,
 		Metadata: c.labelling, Sizing: c.siteSizing,
 		RouterImage: images.GetRouterImageDetails(), AdaptorImage: images.GetKubeAdaptorImageDetails(),
 		Version: version.Version, DisableSecurityContext: c.disableSecContext}

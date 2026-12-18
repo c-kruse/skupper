@@ -63,7 +63,7 @@ func (c *Controller) reconcilePodWatches() error {
 			return err
 		}
 		snapshot := site.Snapshot{Namespace: namespace, Sites: definitions, Connectors: connectors, Bindings: bindings,
-			Attached: attachments[namespace], SnapshotParameters: site.SnapshotParameters{Controlled: true, SourcesControlled: sourcesControlled}}
+			Attached: attachments[namespace], SourcesControlled: sourcesControlled, SnapshotParameters: site.SnapshotParameters{Controlled: true}}
 		for _, query := range site.PodSubscriptions(snapshot) {
 			desired[query] = true
 		}

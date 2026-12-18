@@ -45,7 +45,6 @@ var siteNativeResources = []schema.GroupVersionResource{
 // SnapshotParameters supplies policy and runtime settings for a reconciliation.
 type SnapshotParameters struct {
 	Controlled             bool
-	SourcesControlled      map[string]bool
 	AccessTypes            map[string]bool
 	Metadata               *labels.LabelsAndAnnotations
 	Sizing                 *sizing.Registry
@@ -68,6 +67,7 @@ type Snapshot struct {
 	Accesses          []*skupperv2alpha1.SecuredAccess
 	Certificates      []*skupperv2alpha1.Certificate
 	Attached          []*skupperv2alpha1.AttachedConnector
+	SourcesControlled map[string]bool
 	Bindings          []*skupperv2alpha1.AttachedConnectorBinding
 	Tokens            []*skupperv2alpha1.AccessToken
 	Services          map[string]*corev1.Service
@@ -141,7 +141,7 @@ func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 	return s, nil
 }
 
-func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters) (Snapshot, error) {
+func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters, controlled func(string) bool) (Snapshot, error) {
 	s := Snapshot{Namespace: namespace}
 	if w == nil || w.Sites == nil || w.Listeners == nil || w.Connectors == nil ||
 		w.Links == nil || w.RouterAccesses == nil || w.Accesses == nil ||
@@ -182,7 +182,6 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters) 
 		return s, err
 	}
 	s.SnapshotParameters = parameters
-	s.SourcesControlled = maps.Clone(parameters.SourcesControlled)
 	s.AccessTypes = maps.Clone(parameters.AccessTypes)
 	if parameters.Metadata != nil {
 		s.Metadata = parameters.Metadata.Snapshot(namespace)
@@ -242,9 +241,13 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters) 
 		s.Certificates = append(s.Certificates, o.DeepCopy())
 	}
 	// AttachedConnector targets cross namespace boundaries; this inventory is global.
+	s.SourcesControlled = map[string]bool{}
 	for _, o := range w.Attached.List() {
 		if o.Spec.SiteNamespace == namespace {
 			s.Attached = append(s.Attached, o.DeepCopy())
+			if _, checked := s.SourcesControlled[o.Namespace]; !checked {
+				s.SourcesControlled[o.Namespace] = controlled(o.Namespace)
+			}
 		}
 	}
 	bindings, err := w.Bindings.ListNamespace(namespace)

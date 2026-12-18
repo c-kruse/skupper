@@ -70,7 +70,7 @@ func newSiteScopeTest(t *testing.T, clients *internalclient.KubeClient) *siteSco
 	t.Helper()
 	enableSSA(clients)
 	h := &siteScopeTest{t: t, clients: clients, pods: map[site.PodSubscription][]*corev1.Pod{},
-		parameters: site.SnapshotParameters{SourcesControlled: map[string]bool{}, AccessTypes: map[string]bool{"local": true, "loadbalancer": true, "ingress-nginx": true}}}
+		parameters: site.SnapshotParameters{AccessTypes: map[string]bool{"local": true, "loadbalancer": true, "ingress-nginx": true}}}
 	skupper := clients.Skupper.(*skupperfake.Clientset).Tracker()
 	kube := clients.Kube.(*kubefake.Clientset).Tracker()
 	native := clients.Dynamic.(*dynamicfake.FakeDynamicClient).Tracker()
@@ -100,7 +100,7 @@ func newSiteScopeTest(t *testing.T, clients *internalclient.KubeClient) *siteSco
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	h.scope = &site.Scope{Caches: w, Clients: clients, Stop: stop, Controlled: func(string) bool { return true },
-		Parameters: func(string) site.SnapshotParameters { return h.parameters }}
+		Parameters: func() site.SnapshotParameters { return h.parameters }}
 	return h
 }
 
@@ -418,7 +418,8 @@ func TestSiteScopePodEligibility(t *testing.T) {
 	clients, err := fakeclient.NewFakeClient("test", nil, []runtime.Object{f.site("site", "test", "none", false, false), attached, binding}, "")
 	assert.NilError(t, err)
 	h := newSiteScopeTest(t, clients)
-	h.parameters.SourcesControlled["source"] = true
+	sourceControlled := true
+	h.scope.Controlled = func(namespace string) bool { return namespace == "test" || sourceControlled }
 	ready := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ready", Namespace: "source", UID: "ready", Labels: map[string]string{"app": "backend"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.2.0.7", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
 	unready, deleting, pending := ready.DeepCopy(), ready.DeepCopy(), ready.DeepCopy()
 	unready.Name, unready.UID, unready.Status.PodIP, unready.Status.Conditions = "unready", "unready", "10.2.0.8", nil
@@ -442,9 +443,9 @@ func TestSiteScopePodEligibility(t *testing.T) {
 			current.Spec.Selector = "app=other"
 		case "control lost":
 			current.Spec.Selector = "app=backend"
-			h.parameters.SourcesControlled["source"] = false
+			sourceControlled = false
 		case "retargeted":
-			h.parameters.SourcesControlled["source"] = true
+			sourceControlled = true
 			current.Spec.SiteNamespace = "elsewhere"
 		}
 		_, err = skupper.AttachedConnectors("source").Update(ctx, current, metav1.UpdateOptions{})

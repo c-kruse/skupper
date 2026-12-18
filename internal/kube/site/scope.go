@@ -21,7 +21,7 @@ type Scope struct {
 	Caches       *ScopeCaches
 	Clients      internalclient.Clients
 	ConfigWriter kubeqdr.ConfigMapWriter
-	Parameters   func(string) SnapshotParameters
+	Parameters   func() SnapshotParameters
 	Controlled   func(string) bool
 	Stop         <-chan struct{}
 	Controller   skupperv2alpha1.Controller
@@ -68,9 +68,9 @@ func (m *Scope) Handle(event watchers.ResourceChange) (err error) {
 		m.applyCache = resource.NewSSASuccessCache(1024*1030, "skupper-controller")
 	}
 	phase = "snapshot"
-	parameters := m.Parameters(event.Key)
+	parameters := m.Parameters()
 	parameters.Controlled = true
-	snapshot, err := m.Caches.Snapshot(event.Key, parameters)
+	snapshot, err := m.Caches.Snapshot(event.Key, parameters, m.Controlled)
 	if err != nil {
 		return err
 	}
