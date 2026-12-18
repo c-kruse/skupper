@@ -176,9 +176,6 @@ func DeriveRouting(s Snapshot) (RoutingDesired, error) {
 	if active.Spec.Edge && active.Spec.HA {
 		return d, fmt.Errorf("Edge sites cannot have HA enabled")
 	}
-	if t := active.Spec.LinkAccess; t != "" && t != "none" && t != "default" && !s.AccessTypes[t] {
-		return d, fmt.Errorf("Unsupported value for LinkAccess: %s", t)
-	}
 	d.Groups = []string{"skupper-router"}
 	if active.Spec.HA {
 		d.Groups = append(d.Groups, "skupper-router-2")

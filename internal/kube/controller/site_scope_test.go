@@ -649,6 +649,7 @@ func TestSiteScopeEdgeTransitions(t *testing.T) {
 		current, err := skupper.Sites("test").Get(ctx, "site", metav1.GetOptions{})
 		assert.NilError(t, err)
 		current.Spec.Edge = edge
+		current.Spec.LinkAccess = map[bool]string{true: "route", false: "none"}[edge]
 		_, err = skupper.Sites("test").Update(ctx, current, metav1.UpdateOptions{})
 		assert.NilError(t, err)
 		h.restart()

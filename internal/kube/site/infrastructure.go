@@ -39,7 +39,7 @@ func Derive(s Snapshot) (Desired, error) {
 	if err != nil {
 		return d, err
 	}
-	if active != nil {
+	if active != nil && active.Spec.LinkAccess != "" && active.Spec.LinkAccess != "none" {
 		var current *skupperv2alpha1.RouterAccess
 		for _, access := range s.RouterAccesses {
 			if access.Name == "skupper-router" {
@@ -47,21 +47,23 @@ func Derive(s Snapshot) (Desired, error) {
 				break
 			}
 		}
-		if active.Spec.LinkAccess != "" && active.Spec.LinkAccess != "none" {
-			if active.Spec.Edge {
-				d.LinkAccessError = fmt.Errorf("Incoming link access is not supported on an edge Site; set spec.linkAccess to \"none\"")
-			} else if current != nil && !ownedBySite(current, active) {
-				d.DefaultAccessError = fmt.Errorf("default RouterAccess was not authored: name is occupied")
-			} else {
-				d.DefaultAccess = defaultRouterAccess(active, current)
-				// Include implicit access immediately; only observed definitions
-				// receive status writes. Never overwrite a foreign definition.
-				s.RouterAccesses = slices.Clone(s.RouterAccesses)
-				if current != nil {
-					s.RouterAccesses = slices.DeleteFunc(s.RouterAccesses, func(a *skupperv2alpha1.RouterAccess) bool { return a.Name == current.Name })
-				}
-				s.RouterAccesses = append(s.RouterAccesses, d.DefaultAccess)
+		switch {
+		case active.Spec.Edge:
+			d.LinkAccessError = fmt.Errorf("Incoming link access is not supported on an edge Site; set spec.linkAccess to \"none\"")
+		case active.Spec.LinkAccess != "default" && !s.AccessTypes[active.Spec.LinkAccess]:
+			d.Site = active
+			return d, fmt.Errorf("Unsupported value for LinkAccess: %s", active.Spec.LinkAccess)
+		case current != nil && !ownedBySite(current, active):
+			d.DefaultAccessError = fmt.Errorf("default RouterAccess was not authored: name is occupied")
+		default:
+			d.DefaultAccess = defaultRouterAccess(active, current)
+			// Include implicit access immediately; only observed definitions
+			// receive status writes. Never overwrite a foreign definition.
+			s.RouterAccesses = slices.Clone(s.RouterAccesses)
+			if current != nil {
+				s.RouterAccesses = slices.DeleteFunc(s.RouterAccesses, func(a *skupperv2alpha1.RouterAccess) bool { return a.Name == current.Name })
 			}
+			s.RouterAccesses = append(s.RouterAccesses, d.DefaultAccess)
 		}
 	}
 	d.RoutingDesired, err = DeriveRouting(s)
