@@ -2,7 +2,6 @@ package site
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -54,17 +53,14 @@ func toServicePorts(desired map[string]Port) map[string]corev1.ServicePort {
 // New claimants compete only for unclaimed ports.
 type publishedPortClaims map[string]string
 
-const listenerClaimsKey = "listener-claims.json"
-
 func recoverPublishedPortClaims(s Snapshot, d *RoutingDesired, observed map[string]*qdr.RouterConfig, listeners []*skupperv2alpha1.Listener, multikey []*skupperv2alpha1.MultiKeyListener) publishedPortClaims {
 	leaders := publishedPortClaims{}
-	// A bridge identifies a listener, but not the Service host and port it published.
-	var published publishedPortClaims
-	for _, group := range d.Groups {
-		if observed[group] != nil && json.Unmarshal([]byte(s.ConfigMaps[group].Data[listenerClaimsKey]), &published) == nil {
-			break
+	durableListeners := map[string]bool{}
+	for _, config := range observed {
+		for endpoint := range config.Bridges.TcpListeners {
+			name, _, _ := strings.Cut(endpoint, "@")
+			durableListeners[name] = true
 		}
-		published = nil
 	}
 	legacyTargets := map[string]string{}
 	if config := observed["skupper-router"]; config != nil {
@@ -81,7 +77,7 @@ func recoverPublishedPortClaims(s Snapshot, d *RoutingDesired, observed map[stri
 		}
 		service := s.Services[host]
 		if service == nil {
-			if published[key] == claim {
+			if _, claimed := leaders[key]; !claimed && durableListeners[prefix] {
 				leaders[key] = claim
 			}
 			return

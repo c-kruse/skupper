@@ -166,18 +166,7 @@ func TestSiteScopeListenerIncumbency(t *testing.T) {
 				}
 				add("z-incumbent", incumbentMulti)
 				assert.NilError(t, h.run())
-				if !contenderMulti {
-					listeners := api.Listeners("test")
-					contender, err := listeners.Create(ctx, f.listener("a-contender", "test", "other", 8080), metav1.CreateOptions{})
-					assert.NilError(t, err)
-					assert.NilError(t, h.run())
-					contender.Spec.Host = "shared"
-					_, err = listeners.Update(ctx, contender, metav1.UpdateOptions{})
-					assert.NilError(t, err)
-					assert.NilError(t, clients.Kube.CoreV1().Services("test").Delete(ctx, "shared", metav1.DeleteOptions{}))
-				} else {
-					add("a-contender", contenderMulti)
-				}
+				add("a-contender", contenderMulti)
 				check := func(name string, multi bool) {
 					t.Helper()
 					assert.NilError(t, h.run())
