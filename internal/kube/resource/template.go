@@ -36,13 +36,22 @@ func (t Template) getYaml() ([]byte, error) {
 
 var decoder = yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
 
-func (t Template) Apply(client dynamic.Interface, ctx context.Context, namespace string) (*unstructured.Unstructured, error) {
+// Render authors intent without contacting an API server.
+func (t Template) Render() (*unstructured.Unstructured, error) {
 	raw, err := t.getYaml()
 	if err != nil {
 		return nil, err
 	}
 	obj := &unstructured.Unstructured{}
 	_, _, err = decoder.Decode(raw, nil, obj)
+	if err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+func (t Template) Apply(client dynamic.Interface, ctx context.Context, namespace string) (*unstructured.Unstructured, error) {
+	obj, err := t.Render()
 	if err != nil {
 		return nil, err
 	}
