@@ -53,7 +53,7 @@ func toServicePorts(desired map[string]Port) map[string]corev1.ServicePort {
 // New claimants compete only for unclaimed ports.
 type publishedPortClaims map[string]string
 
-func recoverPublishedPortClaims(s Snapshot, d *RoutingDesired, observed map[string]*qdr.RouterConfig, listeners []*skupperv2alpha1.Listener, multikey []*skupperv2alpha1.MultiKeyListener) publishedPortClaims {
+func recoverPublishedPortClaims(s Snapshot, d *Desired, observed map[string]*qdr.RouterConfig) publishedPortClaims {
 	leaders := publishedPortClaims{}
 	durableListeners := map[string]bool{}
 	for _, config := range observed {
@@ -104,7 +104,7 @@ func recoverPublishedPortClaims(s Snapshot, d *RoutingDesired, observed map[stri
 			}
 		}
 	}
-	for _, listener := range listeners {
+	for _, listener := range s.Listeners {
 		recoverPortClaim("Listener", listener.Name, listener.Name, listener.Spec.Host, listener.Spec.Port, listener.Protocol())
 		if listener.Spec.ExposePodsByName {
 			for _, target := range findTargetsInNetwork(listener.Spec.RoutingKey+".", d.Network) {
@@ -112,7 +112,7 @@ func recoverPublishedPortClaims(s Snapshot, d *RoutingDesired, observed map[stri
 			}
 		}
 	}
-	for _, listener := range multikey {
+	for _, listener := range s.MultiKeyListeners {
 		recoverPortClaim("MultiKeyListener", listener.Name, multiKeyListenerPortName(listener.Name), listener.Spec.Host, listener.Spec.Port, corev1.ProtocolTCP)
 	}
 	return leaders

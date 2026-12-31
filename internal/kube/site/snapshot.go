@@ -64,7 +64,7 @@ type Snapshot struct {
 	Connectors        []*skupperv2alpha1.Connector
 	Links             []*skupperv2alpha1.Link
 	RouterAccesses    []*skupperv2alpha1.RouterAccess
-	Accesses          []*skupperv2alpha1.SecuredAccess
+	Accesses          map[string]*skupperv2alpha1.SecuredAccess
 	Certificates      []*skupperv2alpha1.Certificate
 	Attached          []*skupperv2alpha1.AttachedConnector
 	SourcesControlled map[string]bool
@@ -77,33 +77,34 @@ type Snapshot struct {
 	Native            map[schema.GroupVersionResource]map[string]*unstructured.Unstructured
 }
 
-// siteIdentity copies definitions and ownership anchors for ActiveSite selection.
-func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
-	s := Snapshot{Namespace: namespace}
-	if w == nil || w.Sites == nil || w.ConfigMaps == nil {
-		return s, fmt.Errorf("Site identity inventories unavailable")
-	}
-	required := []interface {
-		HasSynced() func() bool
-		IsStopped() bool
-	}{w.Sites, w.ConfigMaps}
+type syncedInventory interface {
+	HasSynced() func() bool
+	IsStopped() bool
+}
+
+func (w *ScopeCaches) requireInventories(kind string, caches ...syncedInventory) error {
 	for _, gvr := range siteNativeResources {
 		cache := w.Native[gvr]
 		if cache == nil {
-			return s, fmt.Errorf("Site identity inventory unavailable: %s", gvr)
+			return fmt.Errorf("Site %s inventory unavailable: %s", kind, gvr)
 		}
-		required = append(required, cache)
+		caches = append(caches, cache)
 	}
-	for _, cache := range required {
+	for _, cache := range caches {
 		if cache.IsStopped() {
-			return s, fmt.Errorf("Site identity inventory stopped")
+			return fmt.Errorf("Site %s inventory stopped", kind)
 		}
 	}
-	for _, cache := range required {
+	for _, cache := range caches {
 		if !cache.HasSynced()() {
-			return s, fmt.Errorf("%w: Site identity inventories not synchronized", watchers.ErrObservationPending)
+			return fmt.Errorf("%w: Site %s inventories not synchronized", watchers.ErrObservationPending, kind)
 		}
 	}
+	return nil
+}
+
+func (w *ScopeCaches) readSiteIdentity(namespace string) (Snapshot, error) {
+	s := Snapshot{Namespace: namespace}
 	sites, err := w.Sites.ListNamespace(namespace)
 	if err != nil {
 		return s, err
@@ -133,43 +134,35 @@ func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
 	return s, nil
 }
 
+// siteIdentity copies definitions and ownership anchors for ActiveSite selection.
+func (w *ScopeCaches) siteIdentity(namespace string) (Snapshot, error) {
+	if w == nil || w.Sites == nil || w.ConfigMaps == nil {
+		return Snapshot{Namespace: namespace}, fmt.Errorf("Site identity inventories unavailable")
+	}
+	if err := w.requireInventories("identity", w.Sites, w.ConfigMaps); err != nil {
+		return Snapshot{Namespace: namespace}, err
+	}
+	return w.readSiteIdentity(namespace)
+}
+
 func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters, controlled func(string) bool) (Snapshot, error) {
-	s := Snapshot{Namespace: namespace}
 	if w == nil || w.Sites == nil || w.Listeners == nil || w.Connectors == nil ||
 		w.Links == nil || w.RouterAccesses == nil || w.Accesses == nil ||
 		w.Certificates == nil || w.Attached == nil || w.Bindings == nil ||
 		w.Tokens == nil || w.Services == nil || w.Secrets == nil ||
 		w.ConfigMaps == nil || w.Pods == nil {
-		return s, fmt.Errorf("Site snapshot inventories unavailable")
+		return Snapshot{Namespace: namespace}, fmt.Errorf("Site snapshot inventories unavailable")
 	}
-	required := []interface {
-		HasSynced() func() bool
-		IsStopped() bool
-	}{w.Sites, w.Listeners, w.Connectors, w.Links, w.RouterAccesses,
-		w.Accesses, w.Certificates, w.Attached, w.Bindings, w.Tokens,
-		w.Services, w.Secrets, w.ConfigMaps}
+	required := []syncedInventory{w.Sites, w.Listeners, w.Connectors, w.Links, w.RouterAccesses,
+		w.Accesses, w.Certificates, w.Attached, w.Bindings, w.Tokens, w.Services, w.Secrets, w.ConfigMaps}
 	// MultiKeyListener watches are registered when the API is available.
 	if w.MultiKeyListeners != nil {
 		required = append(required, w.MultiKeyListeners)
 	}
-	for _, gvr := range siteNativeResources {
-		cache := w.Native[gvr]
-		if cache == nil {
-			return s, fmt.Errorf("Site snapshot inventory unavailable: %s", gvr)
-		}
-		required = append(required, cache)
+	if err := w.requireInventories("snapshot", required...); err != nil {
+		return Snapshot{Namespace: namespace}, err
 	}
-	for _, cache := range required {
-		if cache.IsStopped() {
-			return s, fmt.Errorf("Site snapshot inventory stopped")
-		}
-	}
-	for _, cache := range required {
-		if !cache.HasSynced()() {
-			return s, fmt.Errorf("%w: Site snapshot inventories not synchronized", watchers.ErrObservationPending)
-		}
-	}
-	s, err := w.siteIdentity(namespace)
+	s, err := w.readSiteIdentity(namespace)
 	if err != nil {
 		return s, err
 	}
@@ -226,12 +219,13 @@ func (w *ScopeCaches) Snapshot(namespace string, parameters SnapshotParameters, 
 	for _, o := range accesses {
 		s.RouterAccesses = append(s.RouterAccesses, o.DeepCopy())
 	}
+	s.Accesses = map[string]*skupperv2alpha1.SecuredAccess{}
 	secured, err := w.Accesses.ListNamespace(namespace)
 	if err != nil {
 		return s, err
 	}
 	for _, o := range secured {
-		s.Accesses = append(s.Accesses, o.DeepCopy())
+		s.Accesses[o.Name] = o.DeepCopy()
 	}
 	certificates, err := w.Certificates.ListNamespace(namespace)
 	if err != nil {

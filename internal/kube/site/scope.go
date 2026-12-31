@@ -83,18 +83,14 @@ func (m *Scope) Handle(event watchers.ResourceChange) (err error) {
 		plan = planSite(snapshot, desired, m.ConfigWriter, m.applyCache)
 	}
 	phase = "execute"
-	results, executionErr := m.execute(context.Background(), plan)
-	err = errors.Join(inputErr, executionErr)
+	execution := m.execute(context.Background(), plan)
+	results = execution.results
+	err = errors.Join(inputErr, execution.err)
 	if requiresFreshSnapshot(results) {
 		return err
 	}
 	statusInputErr := errors.Join(inputErr, desired.ValidationError)
-	if plan.requiresRecreation() {
-		// Immutable-selector migration deliberately stops the entire pass until
-		// fresh observations arrive, rather than failing an independent output.
-		statusInputErr = errors.Join(statusInputErr, executionErr)
-	}
-	statusResults, statusErr := m.updateStatuses(context.Background(), snapshot, desired, statusInputErr, derivationComplete, results)
+	statusResults, statusErr := m.updateStatuses(context.Background(), snapshot, desired, statusInputErr, derivationComplete, execution)
 	results = append(results, statusResults...)
 	// A successful failure-status write never swallows the original retry error.
 	return errors.Join(err, statusErr)

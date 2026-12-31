@@ -15,12 +15,19 @@ import (
 
 type siteActionResult struct {
 	kind, namespace, name, action string
-	routerAccess                  string
 	outcome                       string
 	duration                      time.Duration
 	status                        *skupperv2alpha1.Status
 	healthChanged                 bool
 	err                           error
+}
+
+type executionOutcome struct {
+	results        []siteActionResult
+	err            error
+	publicationErr error
+	serviceErrors  map[string]error
+	accessErrors   map[string]error
 }
 
 // Check lifetime and namespace control before each write.
@@ -47,40 +54,94 @@ func observedIdentity(object metav1.Object) error {
 }
 
 // execute persists TLS revisions before publishing configs and rolling Deployments.
-func (m *Scope) execute(ctx context.Context, p sitePlan) (results []siteActionResult, err error) {
-	e := siteExecution{scope: m, ctx: ctx, plan: p, results: append([]siteActionResult(nil), p.failures...), blocked: map[string]error{}}
+func (m *Scope) execute(ctx context.Context, p sitePlan) (outcome executionOutcome) {
+	e := siteExecution{
+		executionOutcome: executionOutcome{serviceErrors: map[string]error{}, accessErrors: map[string]error{}},
+		scope:            m, ctx: ctx, plan: p, blockedGroup: map[string]error{},
+	}
 	defer func() {
-		cleanupResults, cleanupErr := m.cleanup(ctx, p)
-		results = append(results, cleanupResults...)
-		err = errors.Join(err, cleanupErr)
+		e.cleanup()
+		outcome = e.executionOutcome
 	}()
 	if err := e.recreateIncompatibleResources(); err != nil {
-		return e.results, err
+		e.publicationErr = firstError(e.publicationErr, err)
+		return
+	}
+	for _, failure := range p.failures {
+		e.results = append(e.results, failure)
+		e.err = errors.Join(e.err, failure.err)
+		switch failure.kind {
+		case "Certificate":
+			e.failPrerequisite(failure.err)
+		case "RouterAccess":
+			e.accessErrors[failure.name] = errors.Join(e.accessErrors[failure.name], failure.err)
+		case "ConfigMap":
+			e.blockGroup(failure.name, failure.err)
+		}
 	}
 	e.applyTLSSecrets()
 	e.applyCertificates()
 	defaultAccessUID := e.applyRouterAccess()
 	e.applySecuredAccess(defaultAccessUID)
-	e.blockFailedPrerequisites()
 	e.applyNativeResources()
 	e.publishRouterConfigs()
 	e.applyDeployments()
-	return e.results, resultErrors(e.results)
+	return
 }
 
 // siteExecution tracks outcomes and publication dependencies for one pass only.
 type siteExecution struct {
-	scope   *Scope
-	ctx     context.Context
-	plan    sitePlan
-	results []siteActionResult
-	blocked map[string]error
+	executionOutcome
+	scope        *Scope
+	ctx          context.Context
+	plan         sitePlan
+	prereqErr    error
+	blockedGroup map[string]error
+}
+
+func (e *siteExecution) failPrerequisite(err error) {
+	e.prereqErr = errors.Join(e.prereqErr, err)
+	e.publicationErr = firstError(e.publicationErr, err)
+}
+
+func (e *siteExecution) blockGroup(group string, err error) {
+	e.blockedGroup[group] = errors.Join(e.blockedGroup[group], err)
+	e.publicationErr = firstError(e.publicationErr, err)
+}
+
+func (e *siteExecution) recordBlocked(kind string, object metav1.Object, err error) {
+	e.results = append(e.results, siteActionResult{kind: kind, namespace: object.GetNamespace(), name: object.GetName(), action: "blocked", outcome: "failed", err: err})
 }
 
 func (e *siteExecution) run(kind, action string, object metav1.Object, operation func() error) error {
-	result := e.scope.executeAction(kind, action, object, operation)
+	started := time.Now()
+	result := siteActionResult{kind: kind, action: action, namespace: object.GetNamespace(), name: object.GetName(), outcome: "succeeded"}
+	result.err = e.scope.allowWrite(result.namespace)
+	if result.err == nil {
+		result.err = operation()
+	}
+	if result.err != nil {
+		result.outcome = "failed"
+		e.err = errors.Join(e.err, result.err)
+	}
+	result.duration = time.Since(started)
 	e.results = append(e.results, result)
 	return result.err
+}
+
+func (e *siteExecution) write(kind string, object metav1.Object, operation func(update bool) error) error {
+	action := "create"
+	if object.GetUID() != "" {
+		action = "update"
+	}
+	return e.run(kind, action, object, func() error {
+		if action == "update" {
+			if err := observedIdentity(object); err != nil {
+				return err
+			}
+		}
+		return operation(action == "update")
+	})
 }
 
 func (e *siteExecution) recreateIncompatibleResources() error {
@@ -103,8 +164,10 @@ func (e *siteExecution) recreateIncompatibleResources() error {
 			return err
 		}
 	}
-	if p.requiresRecreation() {
-		return fmt.Errorf("router Deployment selector migration awaiting fresh observation")
+	if len(p.recreateNative) != 0 {
+		err := fmt.Errorf("router Deployment selector migration awaiting fresh observation")
+		e.err = errors.Join(e.err, err)
+		return err
 	}
 	return nil
 }
@@ -112,35 +175,32 @@ func (e *siteExecution) recreateIncompatibleResources() error {
 func (e *siteExecution) applyTLSSecrets() {
 	m, ctx, p := e.scope, e.ctx, e.plan
 	for _, secret := range p.tlsSecrets {
-		e.run("Secret", "update", secret, func() error {
+		if err := e.run("Secret", "update", secret, func() error {
 			if err := observedIdentity(secret); err != nil {
 				return err
 			}
 			_, err := m.Clients.GetKubeClient().CoreV1().Secrets(secret.Namespace).Update(ctx, secret.DeepCopy(), metav1.UpdateOptions{})
 			return err
-		})
+		}); err != nil {
+			e.failPrerequisite(err)
+		}
 	}
 }
 
 func (e *siteExecution) applyCertificates() {
 	m, ctx, p := e.scope, e.ctx, e.plan
 	for _, certificate := range p.certificates {
-		action := "create"
-		if certificate.UID != "" {
-			action = "update"
-		}
-		e.run("Certificate", action, certificate, func() error {
+		if err := e.write("Certificate", certificate, func(update bool) error {
 			client := m.Clients.GetSkupperClient().SkupperV2alpha1().Certificates(certificate.Namespace)
-			if action == "create" {
-				_, err := client.Create(ctx, certificate, metav1.CreateOptions{})
+			if update {
+				_, err := client.Update(ctx, certificate, metav1.UpdateOptions{})
 				return err
 			}
-			if err := observedIdentity(certificate); err != nil {
-				return err
-			}
-			_, err := client.Update(ctx, certificate, metav1.UpdateOptions{})
+			_, err := client.Create(ctx, certificate, metav1.CreateOptions{})
 			return err
-		})
+		}); err != nil {
+			e.failPrerequisite(err)
+		}
 	}
 }
 
@@ -148,24 +208,22 @@ func (e *siteExecution) applyRouterAccess() types.UID {
 	m, ctx, p := e.scope, e.ctx, e.plan
 	var defaultAccessUID types.UID
 	if access := p.routerAccess; access != nil {
-		action := "create"
-		if access.UID != "" {
-			action = "update"
-		}
-		e.run("RouterAccess", action, access, func() error {
+		if err := e.write("RouterAccess", access, func(update bool) error {
 			client := m.Clients.GetSkupperClient().SkupperV2alpha1().RouterAccesses(access.Namespace)
 			var written *skupperv2alpha1.RouterAccess
 			var err error
-			if action == "create" {
-				written, err = client.Create(ctx, access.DeepCopy(), metav1.CreateOptions{})
-			} else if err = observedIdentity(access); err == nil {
+			if update {
 				written, err = client.Update(ctx, access.DeepCopy(), metav1.UpdateOptions{})
+			} else {
+				written, err = client.Create(ctx, access.DeepCopy(), metav1.CreateOptions{})
 			}
 			if err == nil {
 				defaultAccessUID = written.UID
 			}
 			return err
-		})
+		}); err != nil {
+			e.accessErrors[access.Name] = errors.Join(e.accessErrors[access.Name], err)
+		}
 	}
 	return defaultAccessUID
 }
@@ -184,22 +242,18 @@ func (e *siteExecution) applySecuredAccess(defaultAccessUID types.UID) {
 		if len(access.OwnerReferences) == 1 && access.OwnerReferences[0].UID == "" {
 			continue
 		}
-		action := "create"
-		if access.UID != "" {
-			action = "update"
-		}
-		e.run("SecuredAccess", action, access, func() error {
+		if err := e.write("SecuredAccess", access, func(update bool) error {
 			client := m.Clients.GetSkupperClient().SkupperV2alpha1().SecuredAccesses(access.Namespace)
-			if action == "create" {
-				_, err := client.Create(ctx, access, metav1.CreateOptions{})
+			if update {
+				_, err := client.Update(ctx, access, metav1.UpdateOptions{})
 				return err
 			}
-			if err := observedIdentity(access); err != nil {
-				return err
-			}
-			_, err := client.Update(ctx, access, metav1.UpdateOptions{})
+			_, err := client.Create(ctx, access, metav1.CreateOptions{})
 			return err
-		})
+		}); err != nil {
+			owner := access.OwnerReferences[0].Name
+			e.accessErrors[owner] = errors.Join(e.accessErrors[owner], err)
+		}
 	}
 }
 
@@ -245,113 +299,63 @@ func (e *siteExecution) applyNative(operation nativeOperation) error {
 	return nil
 }
 
-func (e *siteExecution) blockFailedPrerequisites() {
-	p, blocked := e.plan, e.blocked
-	// Durable TLS associations and Certificate definitions precede every
-	// configuration that can refer to them. Native outputs may still progress.
-	for _, result := range e.results {
-		if result.err != nil && result.kind == "ConfigMap" {
-			blocked[result.name] = result.err
-		}
-		if result.err != nil && (result.kind == "Secret" || result.kind == "Certificate") {
-			for _, group := range p.desired.Groups {
-				blocked[group] = errors.Join(blocked[group], result.err)
-			}
-		}
-	}
-}
-
 func (e *siteExecution) applyNativeResources() {
-	p, blocked := e.plan, e.blocked
-	for _, operation := range p.native {
-		if operation.desired.GetKind() != "Deployment" {
-			e.applyNative(operation)
+	for _, operation := range e.plan.native {
+		kind, name := operation.desired.GetKind(), operation.desired.GetName()
+		if kind != "Deployment" {
+			if err := e.applyNative(operation); err != nil && kind == "Service" {
+				e.serviceErrors[name] = errors.Join(e.serviceErrors[name], err)
+			}
 		} else if operation.err != nil {
-			blocked[operation.desired.GetName()] = operation.err
+			if err := e.applyNative(operation); err != nil {
+				e.blockGroup(name, err)
+			}
 		}
 	}
 }
 
 func (e *siteExecution) publishRouterConfigs() {
-	m, ctx, p, blocked := e.scope, e.ctx, e.plan, e.blocked
-	for _, group := range p.desired.Groups {
-		if failure := blocked[group]; failure != nil {
-			e.results = append(e.results, siteActionResult{kind: "ConfigMap", namespace: p.desired.Site.Namespace, name: group, action: "blocked", outcome: "failed", err: failure})
-		}
-	}
-	for _, cm := range p.configMaps {
-		if blocked[cm.Name] != nil {
+	m, ctx := e.scope, e.ctx
+	for _, cm := range e.plan.configMaps {
+		if reason := errors.Join(e.prereqErr, e.blockedGroup[cm.Name]); reason != nil {
+			e.recordBlocked("ConfigMap", cm, reason)
 			continue
 		}
-		action := "create"
-		if cm.UID != "" {
-			action = "update"
-		}
-		if failure := e.run("ConfigMap", action, cm, func() error {
+		if err := e.write("ConfigMap", cm, func(update bool) error {
 			client := m.Clients.GetKubeClient().CoreV1().ConfigMaps(cm.Namespace)
-			if action == "create" {
-				_, err := client.Create(ctx, cm.DeepCopy(), metav1.CreateOptions{})
+			if update {
+				_, err := client.Update(ctx, cm.DeepCopy(), metav1.UpdateOptions{})
 				return err
 			}
-			if err := observedIdentity(cm); err != nil {
-				return err
-			}
-			_, err := client.Update(ctx, cm.DeepCopy(), metav1.UpdateOptions{})
+			_, err := client.Create(ctx, cm.DeepCopy(), metav1.CreateOptions{})
 			return err
-		}); failure != nil {
-			blocked[cm.Name] = failure
+		}); err != nil {
+			e.blockGroup(cm.Name, err)
 		}
 	}
 }
 
 func (e *siteExecution) applyDeployments() {
-	p, blocked := e.plan, e.blocked
 	// Publish configuration before changing the digest that rolls its router.
 	// A failed publication must leave the old Deployment intact for retry.
-	for _, operation := range p.native {
-		if operation.desired.GetKind() != "Deployment" {
+	for _, operation := range e.plan.native {
+		if operation.desired.GetKind() != "Deployment" || operation.err != nil {
 			continue
 		}
-		if failure := blocked[operation.desired.GetName()]; failure != nil {
-			e.results = append(e.results, siteActionResult{kind: "Deployment", namespace: operation.desired.GetNamespace(), name: operation.desired.GetName(), action: "blocked", outcome: "failed", err: failure})
+		if reason := errors.Join(e.prereqErr, e.blockedGroup[operation.desired.GetName()]); reason != nil {
+			e.recordBlocked("Deployment", operation.desired, reason)
 			continue
 		}
 		e.applyNative(operation)
 	}
 }
 
-func resultErrors(results []siteActionResult) error {
-	var err error
-	for _, result := range results {
-		err = errors.Join(err, result.err)
-	}
-	return err
-}
-
-func (m *Scope) executeAction(kind, action string, object metav1.Object, operation func() error) siteActionResult {
-	started := time.Now()
-	result := siteActionResult{kind: kind, action: action, namespace: object.GetNamespace(), name: object.GetName(), outcome: "succeeded"}
-	result.err = m.allowWrite(result.namespace)
-	if result.err == nil {
-		result.err = operation()
-	}
-	if result.err != nil {
-		result.outcome = "failed"
-		if kind == "SecuredAccess" {
-			result.routerAccess = object.GetOwnerReferences()[0].Name
-		}
-	}
-	result.duration = time.Since(started)
-	return result
-}
-
-// Cleanup attempts each deletion even when other operations fail.
-func (m *Scope) cleanup(ctx context.Context, p sitePlan) ([]siteActionResult, error) {
-	var results []siteActionResult
-	var cleanupErr error
-	remove := func(kind string, object metav1.Object, operation func(metav1.DeleteOptions) error) {
+// cleanup attempts each deletion even when other operations fail.
+func (e *siteExecution) cleanup() {
+	m, ctx, p := e.scope, e.ctx, e.plan
+	remove := func(kind string, object metav1.Object, operation func(metav1.DeleteOptions) error) error {
 		missing := false
-		result := m.executeAction(kind, "delete", object, func() error {
+		err := e.run(kind, "delete", object, func() error {
 			if err := observedIdentity(object); err != nil {
 				return err
 			}
@@ -364,10 +368,9 @@ func (m *Scope) cleanup(ctx context.Context, p sitePlan) ([]siteActionResult, er
 			return err
 		})
 		if missing {
-			result.outcome = "unchanged"
+			e.results[len(e.results)-1].outcome = "unchanged"
 		}
-		results = append(results, result)
-		cleanupErr = errors.Join(cleanupErr, result.err)
+		return err
 	}
 	for _, object := range p.deleteNative {
 		remove(object.GetKind(), object, func(options metav1.DeleteOptions) error {
@@ -385,9 +388,11 @@ func (m *Scope) cleanup(ctx context.Context, p sitePlan) ([]siteActionResult, er
 		})
 	}
 	for _, object := range p.deleteAccesses {
-		remove("SecuredAccess", object, func(options metav1.DeleteOptions) error {
+		if err := remove("SecuredAccess", object, func(options metav1.DeleteOptions) error {
 			return m.Clients.GetSkupperClient().SkupperV2alpha1().SecuredAccesses(object.Namespace).Delete(ctx, object.Name, options)
-		})
+		}); err != nil {
+			owner := object.OwnerReferences[0].Name
+			e.accessErrors[owner] = errors.Join(e.accessErrors[owner], err)
+		}
 	}
-	return results, cleanupErr
 }

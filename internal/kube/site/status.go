@@ -22,8 +22,8 @@ type siteStatusUpdate struct {
 	before, after runtime.Object
 }
 
-func (m *Scope) updateStatuses(ctx context.Context, s Snapshot, d Desired, derivationErr error, derivationComplete bool, actions []siteActionResult) ([]siteActionResult, error) {
-	updates := m.deriveStatuses(s, d, derivationErr, derivationComplete, actions)
+func (m *Scope) updateStatuses(ctx context.Context, s Snapshot, d Desired, derivationErr error, derivationComplete bool, execution executionOutcome) ([]siteActionResult, error) {
+	updates := m.deriveStatuses(s, d, derivationErr, derivationComplete, execution)
 	var results []siteActionResult
 	var statusErr error
 	for _, update := range updates {
@@ -35,13 +35,15 @@ func (m *Scope) updateStatuses(ctx context.Context, s Snapshot, d Desired, deriv
 }
 
 // Condition timestamps reflect the completed execution pass.
-func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, derivationComplete bool, actions []siteActionResult) []siteStatusUpdate {
-	aggregateErr := errors.Join(derivationErr, resultErrors(actions))
-	outputErrors, publicationErr := collectOutputFailures(actions)
-	configurationErr := firstError(derivationErr, publicationErr)
+func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, derivationComplete bool, execution executionOutcome) []siteStatusUpdate {
+	aggregateErr := errors.Join(derivationErr, execution.err)
+	configurationErr := firstError(derivationErr, execution.publicationErr)
+	if derivationComplete && d.Site == nil {
+		configurationErr = firstError(configurationErr, fmt.Errorf("No active site in namespace"))
+	}
 	portErrors := map[string]error{}
 	for _, host := range slices.Sorted(maps.Keys(d.Exposures)) {
-		if err := outputErrors["Service/"+host]; err != nil {
+		if err := execution.serviceErrors[host]; err != nil {
 			for name := range d.Exposures[host].Ports {
 				portErrors[name] = errors.Join(portErrors[name], err)
 			}
@@ -53,9 +55,22 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	}
 	counts := &BindingStatus{connectors: map[string][]string{}, listeners: map[string][]string{}}
 	counts.populate(d.Network)
+	routerState := skupperv2alpha1.PendingCondition("No router pod is ready")
 	matchingPending := ""
 	if derivationComplete {
-		if !slices.ContainsFunc(d.RouterPods, func(p *corev1.Pod) bool { return p.DeletionTimestamp == nil && isPodRunning(p) && isPodReady(p) }) {
+		pods := slices.Clone(d.RouterPods)
+		slices.SortFunc(pods, func(a, b *corev1.Pod) int { return compareDefinition(a, b) })
+		for _, pod := range pods {
+			if pod.DeletionTimestamp != nil {
+				continue
+			}
+			if isPodRunning(pod) && isPodReady(pod) {
+				routerState = skupperv2alpha1.ReadyCondition()
+				break
+			}
+			routerState = podState(pod)
+		}
+		if routerState.Status != metav1.ConditionTrue {
 			matchingPending = "Router is not running"
 		} else if d.NetworkError != nil {
 			matchingPending = "Network status unavailable"
@@ -63,7 +78,7 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	}
 	for _, observed := range s.Listeners {
 		object := observed.DeepCopy()
-		object.SetConfigured(firstError(d.Listeners[object.Name].Err, portErrors[object.Name], configurationErr))
+		object.SetConfigured(firstError(d.Listeners[object.Name], portErrors[object.Name], configurationErr))
 		if derivationComplete {
 			object.SetHasMatchingConnector(matchingPending == "" && len(counts.connectors[object.Spec.RoutingKey]) != 0)
 		}
@@ -74,8 +89,7 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	}
 	for _, observed := range s.Connectors {
 		object := observed.DeepCopy()
-		condition := d.Connectors[object.Name]
-		object.SetConfigured(firstError(condition.Err, configurationErr))
+		object.SetConfigured(firstError(d.Connectors[object.Name], configurationErr))
 		if derivationComplete {
 			object.SetHasMatchingListener(matchingPending == "" && len(counts.listeners[object.Spec.RoutingKey]) != 0)
 		}
@@ -86,7 +100,7 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	}
 	for _, observed := range s.MultiKeyListeners {
 		object := observed.DeepCopy()
-		object.SetConfigured(firstError(d.MultiKeyListeners[object.Name].Err, portErrors[multiKeyListenerPortName(object.Name)], configurationErr))
+		object.SetConfigured(firstError(d.MultiKeyListeners[object.Name], portErrors[multiKeyListenerPortName(object.Name)], configurationErr))
 		var reachable []string
 		for _, key := range object.GetRoutingKeys() {
 			if matchingPending == "" && len(counts.connectors[key]) != 0 {
@@ -116,16 +130,12 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 			continue
 		}
 		object := observed.DeepCopy()
-		condition := d.Attached[object.Namespace+"/"+object.Name]
-		if d.Site == nil && condition.Err == nil {
-			condition.Err = fmt.Errorf("No active site in namespace")
-		}
-		object.SetConfigured(firstError(condition.Err, configurationErr))
+		object.SetConfigured(firstError(d.Attached[object.Namespace+"/"+object.Name], configurationErr))
 		record("AttachedConnector", observed, object)
 	}
 	for _, observed := range s.Bindings {
 		object := observed.DeepCopy()
-		object.SetConfigured(firstError(d.Bindings[object.Name].Err, configurationErr))
+		object.SetConfigured(firstError(d.Bindings[object.Name], configurationErr))
 		if derivationComplete {
 			object.SetHasMatchingListener(matchingPending == "" && len(counts.listeners[object.Spec.RoutingKey]) != 0)
 		}
@@ -142,15 +152,15 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	}
 	for _, observed := range s.Links {
 		object := observed.DeepCopy()
-		object.SetConfigured(firstError(d.Links[object.Name].Err, configurationErr))
+		object.SetConfigured(firstError(d.Links[object.Name], configurationErr))
 		if link, ok := linkRecords[object.Name]; ok {
 			object.SetOperational(link.Operational, link.RemoteSiteId, link.RemoteSiteName)
 		}
 		record("Link", observed, object)
 	}
-	accessUpdates, endpoints := deriveRouterAccessStatuses(s, d, configurationErr, derivationComplete, outputErrors)
+	accessUpdates, endpoints := deriveRouterAccessStatuses(s, d, configurationErr, derivationComplete, execution.accessErrors)
 	updates = append(updates, accessUpdates...)
-	updates = append(updates, m.deriveSiteStatuses(s, d, aggregateErr, derivationComplete, endpoints)...)
+	updates = append(updates, m.deriveSiteStatuses(s, d, aggregateErr, derivationComplete, endpoints, routerState)...)
 	if derivationComplete && d.Site == nil {
 		for _, observed := range s.Tokens {
 			if !observed.IsRedeemed() {
@@ -164,36 +174,17 @@ func (m *Scope) deriveStatuses(s Snapshot, d Desired, derivationErr error, deriv
 	return updates
 }
 
-func collectOutputFailures(actions []siteActionResult) (map[string]error, error) {
-	outputErrors := map[string]error{}
-	var publicationErr error
-	for _, action := range actions {
-		if action.err == nil {
-			continue
-		}
-		key := action.kind + "/" + action.name
-		if action.routerAccess != "" {
-			key = "RouterAccess/" + action.routerAccess
-		}
-		outputErrors[key] = errors.Join(outputErrors[key], action.err)
-		if action.action != "delete" && action.kind == "ConfigMap" {
-			publicationErr = firstError(publicationErr, action.err)
-		}
-	}
-	return outputErrors, publicationErr
-}
-
-func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, derivationComplete bool, outputErrors map[string]error) ([]siteStatusUpdate, []skupperv2alpha1.Endpoint) {
+func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, derivationComplete bool, accessErrors map[string]error) ([]siteStatusUpdate, []skupperv2alpha1.Endpoint) {
 	var updates []siteStatusUpdate
 	var endpoints []skupperv2alpha1.Endpoint
 	for _, observed := range s.RouterAccesses {
 		object := observed.DeepCopy()
-		tlsErr := s.tlsError(object.Spec.TlsCredentials)
-		accessErr := d.RouterAccessErrors[object.Name]
-		err := firstError(accessErr, tlsErr, outputErrors["RouterAccess/"+object.Name], configurationErr)
-		if derivationComplete && d.Site == nil {
-			err = errors.Join(err, fmt.Errorf("No active site in namespace"))
+		var tlsErr error
+		if d.Site != nil {
+			tlsErr = s.tlsError(object.Spec.TlsCredentials)
 		}
+		accessErr := d.RouterAccessErrors[object.Name]
+		err := firstError(accessErr, tlsErr, accessErrors[object.Name], configurationErr)
 		if derivationComplete && accessErr != nil {
 			for _, endpoint := range object.Status.Endpoints {
 				object.Resolve(nil, endpoint.Group)
@@ -210,14 +201,12 @@ func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, d
 				break
 			}
 			var resolved []skupperv2alpha1.Endpoint
-			for _, access := range s.Accesses {
-				name := object.Name
-				if group != "skupper-router" {
-					name += "-2"
-				}
-				if accessErr == nil && access.Name == name && reflect.DeepEqual(access.OwnerReferences, routerAccessOwner(object)) {
-					resolved = append(resolved, access.Status.Endpoints...)
-				}
+			name := object.Name
+			if group != "skupper-router" {
+				name += "-2"
+			}
+			if access := s.Accesses[name]; access != nil && accessErr == nil && reflect.DeepEqual(access.OwnerReferences, routerAccessOwner(object)) {
+				resolved = append(resolved, access.Status.Endpoints...)
 			}
 			object.Resolve(resolved, group)
 		}
@@ -232,7 +221,7 @@ func deriveRouterAccessStatuses(s Snapshot, d Desired, configurationErr error, d
 	return updates, endpoints
 }
 
-func (m *Scope) deriveSiteStatuses(s Snapshot, d Desired, aggregateErr error, derivationComplete bool, endpoints []skupperv2alpha1.Endpoint) []siteStatusUpdate {
+func (m *Scope) deriveSiteStatuses(s Snapshot, d Desired, aggregateErr error, derivationComplete bool, endpoints []skupperv2alpha1.Endpoint, routerState skupperv2alpha1.ConditionState) []siteStatusUpdate {
 	var updates []siteStatusUpdate
 	for _, observed := range s.Sites {
 		if observed.DeletionTimestamp != nil {
@@ -256,24 +245,11 @@ func (m *Scope) deriveSiteStatuses(s Snapshot, d Desired, aggregateErr error, de
 			object.Status.Network = d.Network
 			object.Status.SitesInNetwork = len(d.Network)
 			object.SetEndpoints(endpoints)
-			state := skupperv2alpha1.PendingCondition("No router pod is ready")
-			pods := slices.Clone(d.RouterPods)
-			slices.SortFunc(pods, func(a, b *corev1.Pod) int { return compareDefinition(a, b) })
-			for _, pod := range pods {
-				if pod.DeletionTimestamp != nil {
-					continue
-				}
-				if isPodRunning(pod) && isPodReady(pod) {
-					state = skupperv2alpha1.ReadyCondition()
-					break
-				}
-				state = podState(pod)
-			}
 			// Preserve the initial "Not Running" aggregate until a Pod has
 			// actually been observed. Once Running exists, an empty inventory
 			// must withdraw prior readiness (including deletion of the last Pod).
-			if len(pods) != 0 || meta.FindStatusCondition(object.Status.Conditions, skupperv2alpha1.CONDITION_TYPE_RUNNING) != nil {
-				object.SetRunning(state)
+			if len(d.RouterPods) != 0 || meta.FindStatusCondition(object.Status.Conditions, skupperv2alpha1.CONDITION_TYPE_RUNNING) != nil {
+				object.SetRunning(routerState)
 			}
 			object.RefreshAggregatedStatus()
 		}

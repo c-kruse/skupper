@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skupperproject/skupper/internal/kube/certificates"
@@ -46,10 +47,6 @@ type sitePlan struct {
 func (p *sitePlan) fail(kind, name string, err error) {
 	p.failures = append(p.failures, siteActionResult{kind: kind, namespace: p.desired.Site.Namespace,
 		name: name, action: "plan", outcome: "failed", err: err})
-}
-
-func (p *sitePlan) requiresRecreation() bool {
-	return len(p.recreateNative) != 0
 }
 
 func planSite(s Snapshot, desired Desired, writer kubeqdr.ConfigMapWriter, applyCache *resource.SSASuccessCache) sitePlan {
@@ -158,13 +155,7 @@ func (p *sitePlan) planDefaultAccess(s Snapshot) {
 func (p *sitePlan) planSecuredAccess(s Snapshot) {
 	desired := p.desired
 	for _, intent := range desired.Accesses {
-		var observed *skupperv2alpha1.SecuredAccess
-		for _, access := range s.Accesses {
-			if access.Name == intent.Name {
-				observed = access
-				break
-			}
-		}
+		observed := s.Accesses[intent.Name]
 		object := intent.DeepCopy()
 		if observed != nil {
 			if !reflect.DeepEqual(observed.OwnerReferences, intent.OwnerReferences) {
@@ -192,11 +183,28 @@ func (p *sitePlan) planNativeResources(s Snapshot, applyCache *resource.SSASucce
 	for _, object := range desired.Native {
 		observed, err := s.observedNative(object)
 		operation := nativeOperation{observed: observed, desired: object, err: err}
-		if err == nil {
-			operation.err = desired.NativeErrors[object.GetKind()+"/"+object.GetName()]
-		}
 		if operation.err == nil && observed != nil && !ownedBySite(observed, desired.Site) {
 			operation.err = fmt.Errorf("%s %s has conflicting ownership", object.GetKind(), object.GetName())
+		}
+		if operation.err == nil {
+			operation.err = s.applyNativeMetadata(object)
+		}
+		if operation.err == nil && object.GetKind() == "Service" {
+			if exposure := desired.Exposures[object.GetName()]; exposure != nil {
+				annotations := object.GetAnnotations()
+				if annotations == nil {
+					annotations = map[string]string{}
+				}
+				for key := range annotations {
+					if strings.HasPrefix(key, listenerClaimAnnotationPrefix) {
+						delete(annotations, key)
+					}
+				}
+				for _, port := range exposure.Ports {
+					annotations[listenerClaimAnnotationPrefix+strconv.Itoa(port.Port)] = desired.portClaims[object.GetName()+"/"+strconv.Itoa(port.Port)]
+				}
+				object.SetAnnotations(annotations)
+			}
 		}
 		if operation.err == nil && observed != nil && object.GetKind() == "Deployment" {
 			selector, _, err := unstructured.NestedStringMap(observed.Object, "spec", "selector", "matchLabels")
@@ -275,25 +283,16 @@ func (p *sitePlan) planRouterConfigs(s Snapshot, writer kubeqdr.ConfigMapWriter)
 }
 
 func (p *sitePlan) planCleanup(s Snapshot) {
-	nativeNames := map[string]bool{}
 	serviceNames := map[string]bool{}
 	for _, object := range p.desired.Native {
-		nativeNames[object.GetKind()+"/"+object.GetName()] = true
 		if object.GetKind() == "Service" {
 			serviceNames[object.GetName()] = true
 		}
 	}
-	for _, gvr := range siteNativeResources {
-		for _, name := range slices.Sorted(maps.Keys(s.Native[gvr])) {
-			object := s.Native[gvr][name]
-			if !ownedBySite(object, p.desired.Site) || nativeNames[object.GetKind()+"/"+name] {
-				continue
-			}
-			if object.GetKind() == "Deployment" {
-				if name == "skupper-router" || name == "skupper-router-2" {
-					p.deleteNative = append(p.deleteNative, object.DeepCopy())
-				}
-			}
+	for _, name := range []string{"skupper-router", "skupper-router-2"} {
+		object := s.Native[siteNativeResources[0]][name]
+		if object != nil && ownedBySite(object, p.desired.Site) && !slices.Contains(p.desired.Groups, name) {
+			p.deleteNative = append(p.deleteNative, object.DeepCopy())
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Services)) {
@@ -320,7 +319,8 @@ func (p *sitePlan) planCleanup(s Snapshot) {
 	for _, access := range p.desired.Accesses {
 		requested[output{access.Name, access.OwnerReferences[0].UID}] = true
 	}
-	for _, access := range s.Accesses {
+	for _, name := range slices.Sorted(maps.Keys(s.Accesses)) {
+		access := s.Accesses[name]
 		if len(access.OwnerReferences) != 1 || requested[output{access.Name, access.OwnerReferences[0].UID}] {
 			continue
 		}

@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 
+	"github.com/skupperproject/skupper/internal/kube/secrets"
 	"github.com/skupperproject/skupper/internal/kube/site/resources"
 	"github.com/skupperproject/skupper/internal/kube/site/sizing"
+	"github.com/skupperproject/skupper/internal/qdr"
 	skupperv2alpha1 "github.com/skupperproject/skupper/pkg/apis/skupper/v2alpha1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -19,11 +19,27 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// Desired includes definitions authored by Site
+// Desired holds routing and infrastructure intent authored by Site.
 type Desired struct {
-	RoutingDesired
+	Site               *skupperv2alpha1.Site
+	ValidationError    error
+	Groups             []string
+	Configs            map[string]*qdr.RouterConfig
+	Exposures          ExposedPorts
+	TLSSecrets         map[string]*corev1.Secret
+	TLSRevisions       map[string]secrets.TLSProfileRevision
+	Listeners          map[string]error
+	Connectors         map[string]error
+	MultiKeyListeners  map[string]error
+	Attached           map[string]error
+	Bindings           map[string]error
+	Links              map[string]error
+	RouterAccessErrors map[string]error
+	Network            []skupperv2alpha1.SiteRecord
+	NetworkError       error
+	RouterPods         []*corev1.Pod
+	portClaims         publishedPortClaims
 	Native             []*unstructured.Unstructured
-	NativeErrors       map[string]error // output-local authorization/metadata failures
 	DefaultAccess      *skupperv2alpha1.RouterAccess
 	DefaultAccessError error
 	LinkAccessError    error
@@ -34,12 +50,20 @@ type Desired struct {
 
 // Derive is the namespace Site's pure input-to-intent boundary.
 func Derive(s Snapshot) (Desired, error) {
-	d := Desired{}
+	d := Desired{
+		Configs: map[string]*qdr.RouterConfig{}, Exposures: ExposedPorts{}, TLSSecrets: map[string]*corev1.Secret{},
+		Listeners: map[string]error{}, Connectors: map[string]error{}, MultiKeyListeners: map[string]error{},
+		Attached: map[string]error{}, Bindings: map[string]error{}, Links: map[string]error{}, RouterAccessErrors: map[string]error{},
+	}
+	if !s.Controlled {
+		return d, nil
+	}
 	active, err := s.ActiveSite()
-	if err != nil {
+	if err != nil || active == nil {
 		return d, err
 	}
-	if active != nil && active.Spec.LinkAccess != "" && active.Spec.LinkAccess != "none" {
+	d.Site = active
+	if active.Spec.LinkAccess != "" && active.Spec.LinkAccess != "none" {
 		var current *skupperv2alpha1.RouterAccess
 		for _, access := range s.RouterAccesses {
 			if access.Name == "skupper-router" {
@@ -51,7 +75,6 @@ func Derive(s Snapshot) (Desired, error) {
 		case active.Spec.Edge:
 			d.LinkAccessError = fmt.Errorf("Incoming link access is not supported on an edge Site; set spec.linkAccess to \"none\"")
 		case active.Spec.LinkAccess != "default" && !s.AccessTypes[active.Spec.LinkAccess]:
-			d.Site = active
 			d.ValidationError = fmt.Errorf("Unsupported value for LinkAccess: %s", active.Spec.LinkAccess)
 			return d, nil
 		case current != nil && !ownedBySite(current, active):
@@ -67,8 +90,7 @@ func Derive(s Snapshot) (Desired, error) {
 			s.RouterAccesses = append(s.RouterAccesses, d.DefaultAccess)
 		}
 	}
-	d.RoutingDesired, err = DeriveRouting(s)
-	if err != nil || d.Site == nil || d.ValidationError != nil {
+	if err := d.deriveRouting(s); err != nil || d.ValidationError != nil {
 		return d, err
 	}
 	refs := []metav1.OwnerReference{{APIVersion: "skupper.io/v2alpha1", Kind: "Site", Name: d.Site.Name, UID: d.Site.UID}}
@@ -162,36 +184,6 @@ func Derive(s Snapshot) (Desired, error) {
 		unstructured.RemoveNestedField(value, "status")
 		unstructured.RemoveNestedField(value, "metadata", "creationTimestamp")
 		d.Native = append(d.Native, &unstructured.Unstructured{Object: value})
-	}
-	d.NativeErrors = map[string]error{}
-	for _, object := range d.Native {
-		observed, err := s.observedNative(object)
-		if err == nil && observed != nil && !ownedBySite(observed, d.Site) {
-			err = fmt.Errorf("%s %s has conflicting ownership", object.GetKind(), object.GetName())
-		}
-		if err == nil {
-			err = s.applyNativeMetadata(object)
-		}
-		if err == nil && object.GetKind() == "Service" {
-			if exposure := d.Exposures[object.GetName()]; exposure != nil {
-				annotations := object.GetAnnotations()
-				if annotations == nil {
-					annotations = map[string]string{}
-				}
-				for key := range annotations {
-					if strings.HasPrefix(key, listenerClaimAnnotationPrefix) {
-						delete(annotations, key)
-					}
-				}
-				for _, port := range exposure.Ports {
-					annotations[listenerClaimAnnotationPrefix+strconv.Itoa(port.Port)] = d.portClaims[object.GetName()+"/"+strconv.Itoa(port.Port)]
-				}
-				object.SetAnnotations(annotations)
-			}
-		}
-		if err != nil {
-			d.NativeErrors[object.GetKind()+"/"+object.GetName()] = err
-		}
 	}
 	return d, nil
 }

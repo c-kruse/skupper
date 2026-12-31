@@ -20,33 +20,6 @@ import (
 	kubelabels "k8s.io/apimachinery/pkg/labels"
 )
 
-// BindingObservation supplies status data for use after execution.
-type BindingObservation struct {
-	Err error
-}
-
-type RoutingDesired struct {
-	Authorized         bool
-	Site               *skupperv2alpha1.Site
-	ValidationError    error
-	Groups             []string
-	Configs            map[string]*qdr.RouterConfig
-	Exposures          ExposedPorts
-	TLSSecrets         map[string]*corev1.Secret
-	TLSRevisions       map[string]secrets.TLSProfileRevision
-	Listeners          map[string]BindingObservation
-	Connectors         map[string]BindingObservation
-	MultiKeyListeners  map[string]BindingObservation
-	Attached           map[string]BindingObservation
-	Bindings           map[string]BindingObservation
-	Links              map[string]BindingObservation
-	RouterAccessErrors map[string]error
-	Network            []skupperv2alpha1.SiteRecord
-	NetworkError       error
-	RouterPods         []*corev1.Pod
-	portClaims         publishedPortClaims
-}
-
 const listenerClaimAnnotationPrefix = "internal.skupper.io/listener-claim-"
 
 func compareDefinition(a, b metav1.Object) int {
@@ -135,45 +108,11 @@ func (s Snapshot) ActiveSite() (*skupperv2alpha1.Site, error) {
 	return nil, nil
 }
 
-// DeriveRouting builds routing intent from the namespace snapshot.
-func DeriveRouting(s Snapshot) (RoutingDesired, error) {
-	d := RoutingDesired{
-		Authorized: s.Controlled, Configs: map[string]*qdr.RouterConfig{},
-		Exposures: ExposedPorts{}, TLSSecrets: map[string]*corev1.Secret{},
-		Listeners: map[string]BindingObservation{}, Connectors: map[string]BindingObservation{},
-		MultiKeyListeners: map[string]BindingObservation{}, Attached: map[string]BindingObservation{},
-		Bindings: map[string]BindingObservation{}, Links: map[string]BindingObservation{}, RouterAccessErrors: map[string]error{},
-	}
-	if !s.Controlled {
-		return d, nil
-	}
-	active, err := s.ActiveSite()
-	if err != nil {
-		return d, err
-	}
-	d.Site = active
-	if active == nil {
-		err := fmt.Errorf("No active site in namespace")
-		for _, o := range s.Listeners {
-			d.Listeners[o.Name] = BindingObservation{Err: err}
-		}
-		for _, o := range s.Connectors {
-			d.Connectors[o.Name] = BindingObservation{Err: err}
-		}
-		for _, o := range s.MultiKeyListeners {
-			d.MultiKeyListeners[o.Name] = BindingObservation{Err: err}
-		}
-		for _, o := range s.Bindings {
-			d.Bindings[o.Name] = BindingObservation{Err: err}
-		}
-		for _, o := range s.Links {
-			d.Links[o.Name] = BindingObservation{Err: err}
-		}
-		return d, nil
-	}
+func (d *Desired) deriveRouting(s Snapshot) error {
+	active := d.Site
 	if active.Spec.Edge && active.Spec.HA {
 		d.ValidationError = fmt.Errorf("Edge sites cannot have HA enabled")
-		return d, nil
+		return nil
 	}
 	d.Groups = []string{"skupper-router"}
 	if active.Spec.HA {
@@ -181,12 +120,12 @@ func DeriveRouting(s Snapshot) (RoutingDesired, error) {
 	}
 	observed, err := s.readRouterConfigs(active)
 	if err != nil {
-		return d, err
+		return err
 	}
 	d.readNetworkStatus(s)
 	allocations, err := recoverAllocations(active, s.Version, observed)
 	if err != nil {
-		return d, err
+		return err
 	}
 	accesses := internalsite.RouterAccessMap{}
 	for _, access := range s.RouterAccesses {
@@ -199,31 +138,27 @@ func DeriveRouting(s Snapshot) (RoutingDesired, error) {
 		}
 		accesses[access.Name] = access
 	}
-	listeners := slices.Clone(s.Listeners)
-	slices.SortFunc(listeners, func(a, b *skupperv2alpha1.Listener) int { return compareDefinition(a, b) })
-	multikey := slices.Clone(s.MultiKeyListeners)
-	slices.SortFunc(multikey, func(a, b *skupperv2alpha1.MultiKeyListener) int { return compareDefinition(a, b) })
-	d.portClaims = recoverPublishedPortClaims(s, &d, observed, listeners, multikey)
-	routing := routingDerivation{snapshot: s, desired: &d, allocations: allocations,
+	d.portClaims = recoverPublishedPortClaims(s, d, observed)
+	routing := routingDerivation{snapshot: s, desired: d, allocations: allocations,
 		bridges: qdr.NewBridgeConfig(), profiles: map[string]qdr.SslProfile{}}
-	if err := routing.deriveListeners(listeners); err != nil {
-		return d, err
+	if err := routing.deriveListeners(); err != nil {
+		return err
 	}
-	if err := routing.deriveMultiKeyListeners(multikey); err != nil {
-		return d, err
+	if err := routing.deriveMultiKeyListeners(); err != nil {
+		return err
 	}
 	routing.deriveConnectors()
 	routing.deriveAttachedConnectors()
 	routing.buildRouterConfigs(observed, accesses)
 	if err := d.deriveTLS(s, observed); err != nil {
-		return d, err
+		return err
 	}
 	for _, pod := range s.Pods[PodSubscription{Namespace: s.Namespace, Selector: "skupper.io/component=router,skupper.io/type=site"}] {
 		if pod.Namespace == s.Namespace && pod.Labels["skupper.io/component"] == "router" && pod.Labels["skupper.io/type"] == "site" {
 			d.RouterPods = append(d.RouterPods, pod.DeepCopy())
 		}
 	}
-	return d, nil
+	return nil
 }
 
 func (s Snapshot) readRouterConfigs(active *skupperv2alpha1.Site) (map[string]*qdr.RouterConfig, error) {
@@ -255,7 +190,7 @@ func (s Snapshot) readRouterConfigs(active *skupperv2alpha1.Site) (map[string]*q
 	return observed, nil
 }
 
-func (d *RoutingDesired) readNetworkStatus(s Snapshot) {
+func (d *Desired) readNetworkStatus(s Snapshot) {
 	d.Network = d.Site.DeepCopy().Status.Network
 	if cm := s.ConfigMaps["skupper-network-status"]; cm != nil && cm.Data["NetworkStatus"] != "" {
 		var status internalnetwork.NetworkStatusInfo
@@ -272,7 +207,7 @@ func (d *RoutingDesired) readNetworkStatus(s Snapshot) {
 // routingDerivation holds intermediate state for one pure derivation only.
 type routingDerivation struct {
 	snapshot    Snapshot
-	desired     *RoutingDesired
+	desired     *Desired
 	allocations *routerPortAssignments
 	bridges     qdr.BridgeConfig
 	profiles    map[string]qdr.SslProfile
@@ -292,27 +227,27 @@ func (s Snapshot) tlsError(name string) error {
 	return fmt.Errorf("TLS credentials secret %q not found", name)
 }
 
-func (r *routingDerivation) deriveListeners(listeners []*skupperv2alpha1.Listener) error {
+func (r *routingDerivation) deriveListeners() error {
 	s, d := r.snapshot, r.desired
 	active, allocations, leaders := d.Site, r.allocations, d.portClaims
-	for _, listener := range listeners {
+	for _, listener := range s.Listeners {
 		if listener.Spec.Host == "" {
-			d.Listeners[listener.Name] = BindingObservation{Err: fmt.Errorf("Listener must define a non-empty spec.host")}
+			d.Listeners[listener.Name] = fmt.Errorf("Listener must define a non-empty spec.host")
 			continue
 		}
 		service := s.Services[listener.Spec.Host]
 		if listener.Spec.Host == "skupper-router-local" || (service != nil && !ownedBySite(service, active)) {
-			d.Listeners[listener.Name] = BindingObservation{Err: fmt.Errorf("Service %s already exists in namespace", listener.Spec.Host)}
+			d.Listeners[listener.Name] = fmt.Errorf("Service %s already exists in namespace", listener.Spec.Host)
 			continue
 		}
 		if err := leaders.claimServicePort("Listener "+listener.Name, listener.Spec.Host, listener.Spec.Port); err != nil {
-			d.Listeners[listener.Name] = BindingObservation{Err: err}
+			d.Listeners[listener.Name] = err
 			continue
 		}
-		condition := BindingObservation{Err: s.tlsError(listener.Spec.TlsCredentials)}
-		d.Listeners[listener.Name] = condition
+		tlsErr := s.tlsError(listener.Spec.TlsCredentials)
+		d.Listeners[listener.Name] = tlsErr
 		var targets []string
-		if listener.Spec.ExposePodsByName && condition.Err == nil {
+		if listener.Spec.ExposePodsByName && tlsErr == nil {
 			targets = findTargetsInNetwork(listener.Spec.RoutingKey+".", d.Network)
 			slices.Sort(targets)
 			available := targets[:0]
@@ -329,7 +264,7 @@ func (r *routingDerivation) deriveListeners(listeners []*skupperv2alpha1.Listene
 				available = append(available, target)
 			}
 			targets = available
-			d.Listeners[listener.Name] = BindingObservation{Err: targetErr}
+			d.Listeners[listener.Name] = targetErr
 		}
 		// Per-target exposure also keeps the ordinary listener and Service.
 		port, err := allocations.get(listener.Name)
@@ -337,10 +272,10 @@ func (r *routingDerivation) deriveListeners(listeners []*skupperv2alpha1.Listene
 			return err
 		}
 		d.Exposures.Expose(listener.Spec.Host, Port{Name: listener.Name, Port: listener.Spec.Port, TargetPort: port, Protocol: listener.Protocol()})
-		if condition.Err == nil {
+		if tlsErr == nil {
 			internalsite.UpdateBridgeConfigForListenerWithHostAndPort(active.GetSiteId(), listener, "", port, &r.bridges)
 		}
-		if listener.Spec.ExposePodsByName && condition.Err == nil {
+		if listener.Spec.ExposePodsByName && tlsErr == nil {
 			for _, target := range slices.Compact(targets) {
 				leaders[target+"/"+strconv.Itoa(listener.Spec.Port)] = "Listener " + listener.Name
 				address := listener.Spec.RoutingKey + "." + target
@@ -354,28 +289,28 @@ func (r *routingDerivation) deriveListeners(listeners []*skupperv2alpha1.Listene
 				}
 			}
 		}
-		if condition.Err == nil {
+		if tlsErr == nil {
 			r.addProfile(listener.Spec.TlsCredentials, true)
 		}
 	}
 	return nil
 }
 
-func (r *routingDerivation) deriveMultiKeyListeners(multikey []*skupperv2alpha1.MultiKeyListener) error {
+func (r *routingDerivation) deriveMultiKeyListeners() error {
 	s, d := r.snapshot, r.desired
 	active, allocations, leaders := d.Site, r.allocations, d.portClaims
-	for _, listener := range multikey {
+	for _, listener := range s.MultiKeyListeners {
 		if listener.Spec.Host == "" {
-			d.MultiKeyListeners[listener.Name] = BindingObservation{Err: fmt.Errorf("MultiKeyListener must define a non-empty spec.host")}
+			d.MultiKeyListeners[listener.Name] = fmt.Errorf("MultiKeyListener must define a non-empty spec.host")
 			continue
 		}
 		service := s.Services[listener.Spec.Host]
 		if listener.Spec.Host == "skupper-router-local" || (service != nil && !ownedBySite(service, active)) {
-			d.MultiKeyListeners[listener.Name] = BindingObservation{Err: fmt.Errorf("Service %s already exists in namespace", listener.Spec.Host)}
+			d.MultiKeyListeners[listener.Name] = fmt.Errorf("Service %s already exists in namespace", listener.Spec.Host)
 			continue
 		}
 		if err := leaders.claimServicePort("MultiKeyListener "+listener.Name, listener.Spec.Host, listener.Spec.Port); err != nil {
-			d.MultiKeyListeners[listener.Name] = BindingObservation{Err: err}
+			d.MultiKeyListeners[listener.Name] = err
 			continue
 		}
 		port, err := allocations.get(multiKeyListenerPortName(listener.Name))
@@ -383,9 +318,9 @@ func (r *routingDerivation) deriveMultiKeyListeners(multikey []*skupperv2alpha1.
 			return err
 		}
 		d.Exposures.Expose(listener.Spec.Host, Port{Name: multiKeyListenerPortName(listener.Name), Port: listener.Spec.Port, TargetPort: port, Protocol: corev1.ProtocolTCP})
-		condition := BindingObservation{Err: s.tlsError(listener.Spec.TlsCredentials)}
-		d.MultiKeyListeners[listener.Name] = condition
-		if condition.Err == nil {
+		tlsErr := s.tlsError(listener.Spec.TlsCredentials)
+		d.MultiKeyListeners[listener.Name] = tlsErr
+		if tlsErr == nil {
 			internalsite.UpdateBridgeConfigForMultiKeyListenerWithHostAndPort(active.GetSiteId(), listener, "", port, &r.bridges)
 			r.addProfile(listener.Spec.TlsCredentials, true)
 		}
@@ -397,30 +332,30 @@ func (r *routingDerivation) deriveConnectors() {
 	s, d := r.snapshot, r.desired
 	active := d.Site
 	for _, connector := range s.Connectors {
-		condition := BindingObservation{Err: s.tlsError(connector.Spec.TlsCredentials)}
+		err := s.tlsError(connector.Spec.TlsCredentials)
 		if connector.Spec.Host != "" {
-			if condition.Err == nil {
+			if err == nil {
 				internalsite.UpdateBridgeConfigForConnector(active.GetSiteId(), connector, &r.bridges)
 			}
 		} else if connector.Spec.Selector != "" {
-			selected, err := s.selectPods(s.Namespace, connector.Spec.Selector, connector.Spec.IncludeNotReadyPods)
-			if err != nil {
-				condition.Err = err
-			} else if len(selected) == 0 && condition.Err == nil {
-				condition.Err = fmt.Errorf("No matches for selector")
+			selected, selectErr := s.selectPods(s.Namespace, connector.Spec.Selector, connector.Spec.IncludeNotReadyPods)
+			if selectErr != nil {
+				err = selectErr
+			} else if len(selected) == 0 && err == nil {
+				err = fmt.Errorf("No matches for selector")
 			}
-			if condition.Err == nil {
+			if err == nil {
 				for _, pod := range selected {
 					internalsite.UpdateBridgeConfigForConnectorToPod(active.GetSiteId(), connector, pod, connector.Spec.ExposePodsByName, &r.bridges)
 				}
 			}
 		} else {
-			condition.Err = fmt.Errorf("Connector must define a non-empty spec.host or spec.selector")
+			err = fmt.Errorf("Connector must define a non-empty spec.host or spec.selector")
 		}
 		if s.tlsError(connector.Spec.TlsCredentials) == nil {
 			r.addProfile(connector.Spec.TlsCredentials, connector.Spec.UseClientCert)
 		}
-		d.Connectors[connector.Name] = condition
+		d.Connectors[connector.Name] = err
 	}
 }
 
@@ -430,7 +365,7 @@ func (r *routingDerivation) deriveAttachedConnectors() {
 	bindings := map[string]*skupperv2alpha1.AttachedConnectorBinding{}
 	for _, binding := range s.Bindings {
 		bindings[binding.Name] = binding
-		d.Bindings[binding.Name] = BindingObservation{Err: fmt.Errorf("No matching AttachedConnector")}
+		d.Bindings[binding.Name] = fmt.Errorf("No matching AttachedConnector")
 	}
 	for _, definition := range s.Attached {
 		// The target Site realizes the AttachedConnector and reports its status.
@@ -438,39 +373,39 @@ func (r *routingDerivation) deriveAttachedConnectors() {
 			continue
 		}
 		binding := bindings[definition.Name]
-		condition := BindingObservation{}
+		var err error
 		switch {
 		case !s.SourcesControlled[definition.Namespace]:
 			// Withdraw routing while leaving status in the uncontrolled source untouched.
 			if binding != nil && binding.Spec.ConnectorNamespace == definition.Namespace {
-				d.Bindings[binding.Name] = BindingObservation{Err: fmt.Errorf("AttachedConnector namespace is not controlled")}
+				d.Bindings[binding.Name] = fmt.Errorf("AttachedConnector namespace is not controlled")
 			}
 			continue
 		case binding == nil:
-			condition.Err = fmt.Errorf("No matching AttachedConnectorBinding in site namespace")
+			err = fmt.Errorf("No matching AttachedConnectorBinding in site namespace")
 		case binding.Spec.ConnectorNamespace != definition.Namespace:
-			condition.Err = fmt.Errorf("AttachedConnectorBinding %s/%s does not allow AttachedConnector in %s (only %s)", binding.Namespace, binding.Name, definition.Namespace, binding.Spec.ConnectorNamespace)
+			err = fmt.Errorf("AttachedConnectorBinding %s/%s does not allow AttachedConnector in %s (only %s)", binding.Namespace, binding.Name, definition.Namespace, binding.Spec.ConnectorNamespace)
 		case strings.TrimSpace(definition.Spec.Selector) == "":
-			condition.Err = fmt.Errorf("AttachedConnector must define a non-empty spec.selector")
-			d.Bindings[binding.Name] = condition
+			err = fmt.Errorf("AttachedConnector must define a non-empty spec.selector")
+			d.Bindings[binding.Name] = err
 		default:
-			condition.Err = s.tlsError(definition.Spec.TlsCredentials)
-			selected, err := s.selectPods(definition.Namespace, definition.Spec.Selector, definition.Spec.IncludeNotReadyPods)
-			if err != nil {
-				condition.Err = err
-			} else if len(selected) == 0 && condition.Err == nil {
-				condition.Err = fmt.Errorf("No matches for selector")
+			err = s.tlsError(definition.Spec.TlsCredentials)
+			selected, selectErr := s.selectPods(definition.Namespace, definition.Spec.Selector, definition.Spec.IncludeNotReadyPods)
+			if selectErr != nil {
+				err = selectErr
+			} else if len(selected) == 0 && err == nil {
+				err = fmt.Errorf("No matches for selector")
 			}
-			if condition.Err == nil {
+			if err == nil {
 				connector := attachedConnectorAsConnector(definition, binding)
 				for _, pod := range selected {
 					internalsite.UpdateBridgeConfigForConnectorToPod(active.GetSiteId(), connector, pod, binding.Spec.ExposePodsByName, &r.bridges)
 				}
 				r.addProfile(definition.Spec.TlsCredentials, definition.Spec.UseClientCert)
 			}
-			d.Bindings[binding.Name] = condition
+			d.Bindings[binding.Name] = err
 		}
-		d.Attached[definition.Namespace+"/"+definition.Name] = condition
+		d.Attached[definition.Namespace+"/"+definition.Name] = err
 	}
 }
 
@@ -508,21 +443,21 @@ func (r *routingDerivation) buildRouterConfigs(observed map[string]*qdr.RouterCo
 		}
 		accesses.DesiredConfigWithAvailableCredentials(d.Groups[:i], SSL_PROFILE_PATH, func(name string) bool { return s.credentialSecret(name) != nil }).Apply(config)
 		for _, link := range s.Links {
-			condition := BindingObservation{Err: s.tlsError(link.Spec.TlsCredentials)}
+			err := s.tlsError(link.Spec.TlsCredentials)
 			var proxy *internalsite.ProxyConfig
 			if name := link.Spec.GetProxyConfiguration(); name != "" {
 				if secret := s.Secrets[name]; secret != nil {
 					proxy = &internalsite.ProxyConfig{Host: string(secret.Data["host"]), Port: string(secret.Data["port"]), User: string(secret.Data["username"]), ProfilePath: PROXY_PROFILE_PATH}
 				} else {
-					condition.Err = fmt.Errorf("Secret not found for proxy configuration")
+					err = fmt.Errorf("Secret not found for proxy configuration")
 				}
 			}
-			if condition.Err == nil {
+			if err == nil {
 				configured := internalsite.NewLink(link.Name, SSL_PROFILE_PATH, proxy)
 				configured.Update(link)
 				configured.Apply(config)
 			}
-			d.Links[link.Name] = condition
+			d.Links[link.Name] = err
 		}
 		config.RemoveUnreferencedSslProfiles()
 		d.Configs[group] = config
@@ -561,7 +496,7 @@ func (s Snapshot) selectPods(namespace, selector string, includeNotReady bool) (
 	return selected, nil
 }
 
-func (d *RoutingDesired) deriveTLS(s Snapshot, observed map[string]*qdr.RouterConfig) error {
+func (d *Desired) deriveTLS(s Snapshot, observed map[string]*qdr.RouterConfig) error {
 	var observedCMs []*corev1.ConfigMap
 	var observedConfigs []*qdr.RouterConfig
 	for group, config := range observed {
